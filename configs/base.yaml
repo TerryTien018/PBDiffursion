@@ -1,0 +1,28 @@
+model:
+  name: stabilityai/stable-diffusion-xl-base-1.0
+  dtype: float16
+  variant: fp16
+  scheduler: EulerDiscreteScheduler
+
+generation:
+  height: 1024
+  width: 1024
+  num_inference_steps: 50
+  guidance_scale: 7.5
+  seeds: [42]
+  batch_size: 1
+
+evaluation:
+  metrics:
+    - clip_score
+    - inception_score
+    - aesthetic_score
+    - image_reward
+  clip_model: ViT-L-14
+  clip_pretrained: openai
+
+paths:
+  output_dir: data/generated
+  reference_dir: data/reference
+  results_dir: results
+  prompts_file: null

@@ -1,0 +1,7 @@
+paths:
+  prompts_file: data/prompts/tiny_dog.csv
+
+generation:
+  seeds: [42]
+  guidance_scale: 7.5
+  num_inference_steps: 50

@@ -1,0 +1,90 @@
+"""Unified evaluator — runs selected metrics sequentially to conserve VRAM."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import torch
+from omegaconf import DictConfig
+
+from src.utils.io import collect_images, ensure_dir, save_metadata
+from src.utils.logging import setup_logger
+
+logger = setup_logger(__name__)
+
+AVAILABLE_METRICS = ["fid", "clip_score", "inception_score", "aesthetic_score", "image_reward"]
+
+
+def run_evaluation(
+    image_dir: str | Path,
+    config: DictConfig,
+    prompts: list[dict] | None = None,
+    reference_dir: str | Path | None = None,
+) -> dict:
+    image_dir = Path(image_dir)
+    image_paths = collect_images(image_dir)
+    if not image_paths:
+        raise FileNotFoundError(f"No images found in {image_dir}")
+
+    requested = config.evaluation.get("metrics", AVAILABLE_METRICS)
+    logger.info(f"Running metrics: {requested} on {len(image_paths)} images")
+
+    prompt_texts = None
+    if prompts:
+        prompt_texts = [p["prompt"] for p in prompts]
+
+    results = {"image_count": len(image_paths), "image_dir": str(image_dir)}
+
+    for metric_name in requested:
+        logger.info(f"--- {metric_name} ---")
+        try:
+            if metric_name == "fid":
+                ref_dir = reference_dir or config.paths.get("reference_dir")
+                if ref_dir and Path(ref_dir).exists() and list(Path(ref_dir).iterdir()):
+                    from src.evaluation.fid import compute_fid
+                    results["fid"] = compute_fid(image_dir, ref_dir)
+                else:
+                    logger.warning("FID skipped: no reference images available")
+                    results["fid"] = None
+
+            elif metric_name == "clip_score":
+                if prompt_texts and len(prompt_texts) == len(image_paths):
+                    from src.evaluation.clip_score import compute_clip_score
+                    results["clip_score"] = compute_clip_score(image_paths, prompt_texts)
+                else:
+                    logger.warning("CLIP Score skipped: prompt count != image count")
+                    results["clip_score"] = None
+
+            elif metric_name == "inception_score":
+                from src.evaluation.inception_score import compute_inception_score
+                results["inception_score"] = compute_inception_score(image_paths)
+
+            elif metric_name == "aesthetic_score":
+                from src.evaluation.aesthetic import compute_aesthetic_score
+                results["aesthetic_score"] = compute_aesthetic_score(image_paths)
+
+            elif metric_name == "image_reward":
+                if prompt_texts and len(prompt_texts) == len(image_paths):
+                    from src.evaluation.image_reward import compute_image_reward
+                    results["image_reward"] = compute_image_reward(image_paths, prompt_texts)
+                else:
+                    logger.warning("ImageReward skipped: prompt count != image count")
+                    results["image_reward"] = None
+            else:
+                logger.warning(f"Unknown metric: {metric_name}")
+
+        except Exception as e:
+            logger.error(f"{metric_name} failed: {e}")
+            results[metric_name] = {"error": str(e)}
+
+        torch.cuda.empty_cache()
+
+    return results
+
+
+def save_results(results: dict, output_dir: str | Path, experiment_name: str = "default") -> Path:
+    out = ensure_dir(Path(output_dir) / experiment_name)
+    path = out / "metrics.json"
+    save_metadata(results, path)
+    logger.info(f"Results saved to {path}")
+    return path

@@ -1,0 +1,54 @@
+"""Generate images from prompts using SDXL pipeline."""
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.utils.config import load_config
+from src.utils.logging import setup_logger
+from src.generation.pipeline import SDXLPipeline
+from src.generation.prompt_utils import load_prompts
+
+logger = setup_logger("generate")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate images with SDXL")
+    parser.add_argument("--config", type=str, required=True, help="Path to experiment config YAML")
+    parser.add_argument("--num-images", type=int, default=None, help="Limit number of prompts to process")
+    parser.add_argument("--experiment-name", type=str, default=None, help="Override experiment name")
+    parser.add_argument("overrides", nargs="*", help="Config overrides (e.g. generation.guidance_scale=9.0)")
+    args = parser.parse_args()
+
+    config = load_config(args.config, args.overrides or None)
+    experiment_name = args.experiment_name or Path(args.config).stem
+
+    prompts_file = config.paths.get("prompts_file")
+    if not prompts_file:
+        logger.error("No prompts_file specified in config")
+        sys.exit(1)
+
+    prompts = load_prompts(prompts_file)
+    if args.num_images:
+        prompts = prompts[: args.num_images]
+
+    logger.info(f"Experiment: {experiment_name}")
+    logger.info(f"Prompts: {len(prompts)}, Seeds: {config.generation.seeds}")
+
+    pipeline = SDXLPipeline(config)
+    pipeline.load()
+
+    try:
+        results = pipeline.generate_batch(
+            prompts,
+            output_dir=config.paths.output_dir,
+            experiment_name=experiment_name,
+        )
+        logger.info(f"Generated {len(results)} images")
+    finally:
+        pipeline.unload()
+
+
+if __name__ == "__main__":
+    main()

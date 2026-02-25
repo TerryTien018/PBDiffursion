@@ -1,0 +1,2 @@
+id,prompt,negative_prompt,category
+p0001,"A tiny dog is having a haircut","lowres, blurry, bad anatomy, watermark, deformed",animal

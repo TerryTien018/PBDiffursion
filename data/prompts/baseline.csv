@@ -1,0 +1,9 @@
+id,prompt,negative_prompt,category
+p0001,"A majestic lion standing on a rocky cliff at sunset, golden hour lighting, highly detailed fur","lowres, blurry, bad anatomy, watermark",animal
+p0002,"A serene Japanese garden with a wooden bridge over a koi pond, cherry blossoms falling, soft morning light","lowres, blurry, oversaturated, watermark",landscape
+p0003,"Portrait of an elderly woman with deep wrinkles, wise eyes, dramatic side lighting, photorealistic","lowres, blurry, bad anatomy, deformed face, watermark",portrait
+p0004,"A futuristic cyberpunk city street at night, neon signs reflecting on wet pavement, volumetric fog","lowres, blurry, flat lighting, watermark",scene
+p0005,"A single red rose in a crystal vase on a marble table, soft bokeh background, studio lighting","lowres, blurry, artificial looking, watermark",still_life
+p0006,"An astronaut floating in space with Earth visible in the background, detailed spacesuit, lens flare","lowres, blurry, bad anatomy, watermark",creative
+p0007,"A cozy cabin interior with a fireplace, warm lighting, bookshelves, wooden furniture, hygge atmosphere","lowres, blurry, oversaturated, watermark",interior
+p0008,"A detailed macro photograph of a butterfly wing, iridescent colors, shallow depth of field","lowres, blurry, artificial looking, watermark",macro
