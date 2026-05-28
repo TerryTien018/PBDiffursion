@@ -1,23 +1,22 @@
 ---
 name: commit-convention
-description: Git commit message 撰寫規範，確保提交訊息清晰、一致且具資訊性。
+description: Guidelines for writing Git commit messages to ensure they are clear, consistent, and informative.
 ---
 
-# Git Commit 訊息規範 (Git Commit Convention)
+# Git Commit Message Convention
 
-撰寫清晰、結構化的 commit message，使版本歷史易於理解與追蹤。
+Write clear and structured commit messages to make the version history easy to understand and track.
 
-## 核心原則
+## Core Principles
 
-1. **語言**: 使用**英文**撰寫 commit message
-2. **格式**: 簡潔條列式，每項不超過 15 個英文字（約 3-5 個中文詞）
-3. **焦點**: 描述「做了什麼」(What)，而非「如何做」(How)
-4. **層級**: 列出大方向的重要功能，避免過度細節
+1.  **Language**: Write commit messages in **English**.
+2.  **Format**: Keep it concise and bulleted; each item should not exceed 15 English words.
+3.  **Focus**: Describe "what" was done, rather than "how" it was done.
+4.  **Level**: List the high-level features and major directions; avoid excessive detail.
 
-## Commit Message 結構
+## Commit Message Structure
 
-### 基本格式
-
+### Basic Format
 ```
 <Type>: <Subject>
 
@@ -27,34 +26,36 @@ description: Git commit message 撰寫規範，確保提交訊息清晰、一致
 - Feature 3
 ```
 
-### Type 類型
+### Types
 
-- `feat`: 新功能
-- `fix`: 錯誤修復
-- `refactor`: 重構（不改變外部行為）
-- `perf`: 效能優化
-- `docs`: 文件更新
-- `test`: 測試相關
-- `chore`: 建置/工具/依賴更新
-- `style`: 程式碼格式調整（不影響邏輯）
+  - `feat`: A new feature
+  - `fix`: A bug fix
+  - `refactor`: A code change that neither fixes a bug nor adds a feature
+  - `perf`: A code change that improves performance
+  - `docs`: Documentation only changes
+  - `test`: Adding missing tests or correcting existing tests
+  - `chore`: Changes to the build process or auxiliary tools and libraries
+  - `style`: Changes that do not affect the meaning of the code (white-space, formatting, missing semi-colons, etc.)
 
-## 撰寫規範
+## Writing Guidelines
 
-### Subject 標題行
-- **簡潔明確**: 50 字元內總結變更
-- **現在式動詞**: 使用 "Add", "Fix", "Update", "Refactor"（不用 "Added", "Fixed"）
-- **首字大寫**: "Add feature" 而非 "add feature"
-- **無句號**: 標題結尾不加句號
+### Subject Line
 
-### Body 內容
-- **條列式**: 使用 `-` 或 `*` 列出重點
-- **字數限制**: 每項不超過 15 個英文字
-- **分類清楚**: 相關功能可分組
-- **避免冗詞**: 去除 "the", "a", "an" 等不必要冠詞
+  - **Concise and Clear**: Summarize the changes in 50 characters or less.
+  - **Imperative Mood**: Use "Add", "Fix", "Update", "Refactor" (Do not use "Added", "Fixed").
+  - **Capitalize First Letter**: Write "Add feature" instead of "add feature".
+  - **No Period**: Do not end the subject line with a period.
 
-### 範例對照
+### Body
 
-#### ✅ 好的 Commit Message
+  - **Bullet Points**: Use `-` or `*` to list key points.
+  - **Word Limit**: Each item must not exceed 15 English words.
+  - **Clear Categorization**: Group related features together.
+  - **Avoid Redundancy**: Remove unnecessary articles like "the", "a", "an".
+
+### Examples
+
+####  Good Commit Message
 
 ```
 feat: Add OTC stock data support
@@ -67,68 +68,71 @@ Features:
 - Test file organization
 ```
 
-#### ❌ 不好的 Commit Message
+#### Bad Commit Message
 
 ```
-新增功能
+Add new features
 
-- 新增了櫃買中心的 API 串接功能，可以抓取上櫃股票資料
-- 增加了興櫃公司的過濾機制
-- 把所有的測試檔案移到 tests 目錄下
+- Added API integration for TPEx to fetch OTC stock data
+- Added a filtering mechanism for emerging companies
+- Moved all test files to the tests directory
 ```
 
-問題：
-1. 使用中文（應使用英文）
-2. 描述過於冗長（每項超過 15 字）
-3. 使用過去式（應使用現在式）
+Issues:
 
-## 功能分類建議
+1.  Descriptions are too long (exceeding 15 words).
+2.  Uses the past tense (should use imperative mood).
 
-### 高階功能類別
-- **Data Source**: 新資料來源
-- **API Integration**: API 串接
-- **Error Handling**: 錯誤處理
-- **Performance**: 效能優化
-- **Data Quality**: 資料品質
-- **Testing**: 測試相關
-- **Documentation**: 文件更新
-- **Configuration**: 設定管理
+## Feature Category Suggestions
 
-### 描述動詞建議
-- `Add` - 新增功能
-- `Implement` - 實作機制
-- `Support` - 支援特性
-- `Improve` - 改善功能
-- `Fix` - 修復問題
-- `Optimize` - 優化效能
-- `Refactor` - 重構程式碼
-- `Update` - 更新內容
-- `Remove` - 移除功能
-- `Enhance` - 增強功能
+### High-Level Categories
 
-## 實際撰寫流程
+  - **Data Source**: New data sources
+  - **API Integration**: API connections
+  - **Error Handling**: Handling of errors and exceptions
+  - **Performance**: Performance optimizations
+  - **Data Quality**: Improvements to data quality
+  - **Testing**: Test-related changes
+  - **Documentation**: Updates to documentation
+  - **Configuration**: Management of settings
 
-### 步驟 1: 識別變更類型
-檢視 `git status` 和 `git diff`，判斷主要變更類型：
-- 新功能？→ `feat`
-- 修 bug？→ `fix`
-- 效能改善？→ `perf`
-- 重構？→ `refactor`
+### Recommended Verbs
 
-### 步驟 2: 提煉核心功能
-將所有變更歸納為 3-7 個高階功能點：
+  - `Add` - Add a new feature
+  - `Implement` - Implement a mechanism
+  - `Support` - Support a characteristic
+  - `Improve` - Improve a function
+  - `Fix` - Fix an issue
+  - `Optimize` - Optimize performance
+  - `Refactor` - Refactor code
+  - `Update` - Update content
+  - `Remove` - Remove a feature
+  - `Enhance` - Enhance a function
+
+## Actual Writing Process
+
+### Step 1: Identify the Change Type
+
+Review `git status` and `git diff` to determine the primary type of change:
+
+  - New feature? → `feat`
+  - Bug fix? → `fix`
+  - Performance improvement? → `perf`
+  - Refactoring? → `refactor`
+
+### Step 2: Distill Core Features
+Summarize all changes into 3-7 high-level feature points:
 ```
-變更清單              →  核心功能
+Change List              →  Core Feature
 -------------------------
-tpex_api.py (新增)   →  TPEx API integration
-stock_list.py (改)   →  Emerging stock filtering
-fetcher.py (改)      →  Network error handling
-config.yaml (改)     →  Independent rate limiting
-tests/ (整理)        →  Test file organization
+tpex_api.py (added)      →  TPEx API integration
+stock_list.py (modified) →  Emerging stock filtering
+fetcher.py (modified)    →  Network error handling
+tests/ (organized)       →  Test file organization
 ```
 
-### 步驟 3: 精簡描述
-確保每項描述不超過 15 字：
+### Step 3: Streamline Descriptions
+Ensure each description does not exceed 15 words:
 ```
 ✗ "Add support for fetching OTC stock data from TPEx" (10 words)
 ✓ "TPEx API integration" (3 words) ✓
@@ -140,7 +144,7 @@ tests/ (整理)        →  Test file organization
 ✓ "Network error handling" (3 words) ✓
 ```
 
-### 步驟 4: 組合 Message
+### Step 4: Assemble the Message
 ```bash
 git commit -m "feat: Add OTC stock data support
 
@@ -157,24 +161,9 @@ Architecture:
 - Price adjustment system"
 ```
 
-## 多行 Commit 執行方式
+## How to Execute Multi-Line Commits
 
-### 方法 1: 使用互動式編輯器
-```bash
-git commit
-# 在編輯器中撰寫多行訊息
-```
-
-### 方法 2: 使用 -m 多次
-```bash
-git commit -m "feat: Add OTC support" \
-           -m "" \
-           -m "Features:" \
-           -m "- TPEx API integration" \
-           -m "- Emerging stock filtering"
-```
-
-### 方法 3: 使用 heredoc (推薦)
+### Using a Heredoc
 ```bash
 git commit -F- <<EOF
 feat: Add OTC stock data support
@@ -186,24 +175,24 @@ Features:
 EOF
 ```
 
-## 檢查清單
+## Checklist
 
-撰寫完 commit message 後，檢查：
-- [ ] 使用英文撰寫
-- [ ] Type 正確（feat/fix/refactor 等）
-- [ ] Subject 在 50 字元內
-- [ ] 使用現在式動詞
-- [ ] 每項功能不超過 15 字
-- [ ] 條列清楚且有邏輯分組
-- [ ] 避免過度技術細節
+After writing the commit message, verify:
+- [ ] Written in English
+- [ ] Type is correct (e.g., feat, fix, refactor)
+- [ ] Subject is under 50 characters
+- [ ] Uses imperative verbs
+- [ ] Each bullet point is under 15 words
+- [ ] Bullet points are clear and logically grouped
+- [ ] Avoids excessive technical details
 
-## 總結
+## Summary
 
-**好的 Commit Message**：
-- 清楚說明做了什麼
-- 簡潔有力，每項不超過 15 字
-- 使用英文，便於國際協作
-- 結構化，易於快速掃讀
-- 聚焦高階功能，不糾結實作細節
+**A Good Commit Message**：
+- Clearly explains what was done.
+- Is concise and impactful, with items under 15 words.
+- Is written in English to facilitate international collaboration.
+- Is structured and easy to scan.
+- Focuses on high-level features, not implementation details.
 
-**目標**: 讓任何人看到 commit history 就能快速理解專案演進過程。
+**Goal**: Ensure anyone can quickly understand the project's evolution by looking at the commit history.

@@ -1,11 +1,11 @@
-# PEDiffusion — Prompt Engineering for Diffusion Models
+# PBDiffusion — Prompt Engineering for Diffusion Models
 
 Research framework for evaluating how complex prompt engineering strategies affect SDXL image generation quality.
 
 ## Project Structure
 
 ```
-PEDiffusion/
+PBDiffusion/
 ├── configs/                    # Experiment configurations (YAML)
 │   ├── base.yaml               # Default SDXL inference params
 │   └── experiments/            # Per-experiment configs
@@ -46,8 +46,8 @@ PEDiffusion/
 ### Environment Setup
 
 ```bash
-conda create -n PEDiffusion python=3.13 -y
-conda activate PEDiffusion
+conda create -n PBDiffusion python=3.13 -y
+conda activate PBDiffusion
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
 ```
@@ -57,7 +57,6 @@ pip install -r requirements.txt
 ### Generate Images
 
 ```bash
-conda activate PEDiffusion
 python scripts/generate.py --config configs/experiments/exp001_baseline.yaml
 ```
 

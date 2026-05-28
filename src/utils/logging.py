@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def setup_logger(
-    name: str = "pediffusion",
+    name: str = "pbdiffusion",
     level: int = logging.INFO,
     log_file: str | Path | None = None,
 ) -> logging.Logger:

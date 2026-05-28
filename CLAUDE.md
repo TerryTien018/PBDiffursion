@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+PBDiffusion is a research framework for evaluating how prompt engineering strategies affect SDXL (Stable Diffusion XL) image generation quality. It pairs a generation pipeline with a multi-metric evaluator so prompts/configs can be compared head-to-head.
+
+## Environment
+
+All Python commands must run in the `PBDiffusion` conda environment on macOS or WSL (never Windows native):
+
+```bash
+source $(conda info --base 2>/dev/null)/etc/profile.d/conda.sh && conda activate PBDiffusion && <command>
+```
+
+After any `pip install`, immediately re-freeze the manifest so experiments stay reproducible:
+
+```bash
+pip install <pkg> && pip freeze > requirements.txt
+```
+
+## Common Commands
+
+```bash
+# Generate only (uses prompts_file from config)
+python scripts/generate.py --config configs/experiments/exp001_baseline.yaml
+
+# Evaluate only (existing image dir)
+python scripts/evaluate.py --image-dir data/generated/exp001_baseline --prompts data/prompts/baseline.csv
+
+# Full pipeline (generate + evaluate)
+python scripts/run_experiment.py --config configs/experiments/exp001_baseline.yaml
+
+# Pipeline flags
+#   --skip-generate   re-evaluate existing images
+#   --skip-evaluate   generation only
+#   --num-images N    cap number of prompts (smoke test)
+#   --experiment-name override the auto-derived name (config stem)
+
+# Override any config value via OmegaConf dotlist (positional args, AFTER --flags)
+python scripts/generate.py --config configs/experiments/exp001_baseline.yaml \
+    generation.guidance_scale=9.0 generation.num_inference_steps=30
+```
+
+There is no test suite, linter, or formatter wired up — running the scripts end-to-end is the validation path.
+
+## Architecture
+
+### Config layering (OmegaConf)
+`src/utils/config.py:load_config` merges three sources in order: an in-code `DEFAULT_CONFIG` dict → the experiment YAML passed via `--config` → CLI dotlist overrides. Experiment YAMLs (e.g. `configs/experiments/exp001_baseline.yaml`) are intentionally tiny — they only declare what differs from defaults. `base.yaml` documents the defaults but is **not** auto-loaded; the source of truth is `DEFAULT_CONFIG` in `config.py`. Keep the two in sync when changing defaults.
+
+Every experiment run snapshots its fully-merged config to `results/<experiment_name>/config.yaml` for reproducibility (`run_experiment.py:46`).
+
+### Generation pipeline
+`src/generation/pipeline.py:SDXLPipeline` is a thin wrapper around `diffusers.StableDiffusionXLPipeline` with explicit `.load()` / `.unload()` lifecycle so VRAM is reclaimed between phases. `generate_batch` iterates the cartesian product of prompts × seeds, saves PNGs as `<prompt_id>_seed<seed>.png`, and writes a `generation_metadata.json` alongside the images that records the exact prompt, seed, sampler, and inference params used.
+
+Schedulers are selected by name via `SCHEDULER_MAP` and resolved dynamically through `importlib` — to add a new sampler, add an entry there rather than importing directly.
+
+### Evaluation
+`src/evaluation/evaluator.py:run_evaluation` runs only the metrics listed in `config.evaluation.metrics`, loading each metric's model **lazily inside the loop** and calling `torch.cuda.empty_cache()` afterwards. This sequential pattern is deliberate — loading FID + CLIP + Aesthetic + ImageReward simultaneously OOMs typical GPUs. Preserve it when adding metrics.
+
+Prompt-conditioned metrics (CLIP Score, ImageReward) auto-expand the prompt list when `len(images) % len(prompts) == 0` to cover multi-seed runs (one prompt → many seeds → many images). If counts don't match, the metric is **skipped with a warning**, not failed — keep that behavior for partial-result resilience.
+
+Each metric module lives in its own file under `src/evaluation/`. They share a return contract: either a `float`, or a dict with at minimum a `mean` key (and optionally `std`, `scores`, `model`). The summary printers in `evaluate.py` / `run_experiment.py` rely on that shape.
+
+### Prompts
+`src/generation/prompt_utils.py:load_prompts` accepts CSV or JSON; CSVs need at least `prompt` (others default). `build_prompt_variants` generates a subject × style × quality-modifier grid for combinatorial sweeps. `DEFAULT_NEGATIVE_PROMPT` is the canonical negative prompt — use it instead of hand-rolling new ones.
+
+## Output Layout
+
+- `data/prompts/<set>.csv` — input prompt sets (gitignored except `.gitkeep`)
+- `data/generated/<experiment_name>/` — generated images + `generation_metadata.json` (gitignored)
+- `data/reference/` — FID reference images; if empty, FID is auto-skipped (gitignored)
+- `results/<experiment_name>/metrics.json` + `config.yaml` — evaluation outputs (gitignored)
+
+The `experiment_name` defaults to the config file's stem (e.g. `exp001_baseline.yaml` → `exp001_baseline`), so the three dirs above stay aligned automatically.

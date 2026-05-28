@@ -32,6 +32,10 @@ def run_evaluation(
     prompt_texts = None
     if prompts:
         prompt_texts = [p["prompt"] for p in prompts]
+        if len(prompt_texts) != len(image_paths) and len(image_paths) % len(prompt_texts) == 0:
+            repeat = len(image_paths) // len(prompt_texts)
+            logger.info(f"Expanding {len(prompt_texts)} prompts × {repeat} to match {len(image_paths)} images")
+            prompt_texts = [t for t in prompt_texts for _ in range(repeat)]
 
     results = {"image_count": len(image_paths), "image_dir": str(image_dir)}
 
