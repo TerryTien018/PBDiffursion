@@ -12,7 +12,10 @@ from src.utils.logging import setup_logger
 
 logger = setup_logger(__name__)
 
-AVAILABLE_METRICS = ["fid", "clip_score", "inception_score", "aesthetic_score", "image_reward"]
+AVAILABLE_METRICS = [
+    "fid", "clip_score", "inception_score", "aesthetic_score", "image_reward",
+    "clip_identity", "dino_identity",
+]
 
 
 def run_evaluation(
@@ -74,6 +77,43 @@ def run_evaluation(
                 else:
                     logger.warning("ImageReward skipped: prompt count != image count")
                     results["image_reward"] = None
+
+            elif metric_name == "clip_identity":
+                subjects = [p.get("subject_id") for p in prompts] if prompts else None
+                if subjects and len(subjects) == len(image_paths):
+                    pass
+                elif subjects and len(image_paths) % len(subjects) == 0:
+                    repeat = len(image_paths) // len(subjects)
+                    subjects = [s for s in subjects for _ in range(repeat)]
+                else:
+                    logger.warning("clip_identity skipped: cannot align subjects to images")
+                    results["clip_identity"] = None
+                    torch.cuda.empty_cache()
+                    continue
+                ref_dir = reference_dir or config.paths.get("reference_dir")
+                from src.evaluation.clip_identity import compute_clip_identity
+                results["clip_identity"] = compute_clip_identity(
+                    image_paths, ref_dir, subjects,
+                    clip_model=config.evaluation.get("clip_model", "ViT-L-14"),
+                    clip_pretrained=config.evaluation.get("clip_pretrained", "openai"),
+                )
+
+            elif metric_name == "dino_identity":
+                subjects = [p.get("subject_id") for p in prompts] if prompts else None
+                if subjects and len(subjects) == len(image_paths):
+                    pass
+                elif subjects and len(image_paths) % len(subjects) == 0:
+                    repeat = len(image_paths) // len(subjects)
+                    subjects = [s for s in subjects for _ in range(repeat)]
+                else:
+                    logger.warning("dino_identity skipped: cannot align subjects to images")
+                    results["dino_identity"] = None
+                    torch.cuda.empty_cache()
+                    continue
+                ref_dir = reference_dir or config.paths.get("reference_dir")
+                from src.evaluation.dino_identity import compute_dino_identity
+                results["dino_identity"] = compute_dino_identity(image_paths, ref_dir, subjects)
+
             else:
                 logger.warning(f"Unknown metric: {metric_name}")
 
