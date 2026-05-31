@@ -19,6 +19,9 @@ def load_prompts_csv(path: str | Path) -> list[dict]:
             }
             if "category" in row:
                 entry["category"] = row["category"]
+            subject_id = row.get("subject_id", "").strip()
+            if subject_id:
+                entry["subject_id"] = subject_id
             prompts.append(entry)
     return prompts
 
