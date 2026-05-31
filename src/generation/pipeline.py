@@ -37,6 +37,8 @@ class SDXLPipeline:
         self.config = config
         self.pipe = None
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        # subject_id -> {"attribute_prompt": str, "placeholder": str, "token_path": str}
+        self._personalization: dict[str, dict] = {}
 
     def load(self) -> "SDXLPipeline":
         from diffusers import StableDiffusionXLPipeline
@@ -58,6 +60,34 @@ class SDXLPipeline:
         self.pipe.scheduler = scheduler_cls.from_config(self.pipe.scheduler.config)
         logger.info(f"Scheduler: {scheduler_name}")
 
+        return self
+
+    def load_personalization(self, registry: dict[str, dict]) -> "SDXLPipeline":
+        """Register learned tokens. Each entry is {attribute_prompt, placeholder, token_path}."""
+        if self.pipe is None:
+            raise RuntimeError("Pipeline not loaded. Call .load() first.")
+        from src.personalization.checkpoint import load_token
+
+        for sid, entry in registry.items():
+            state = load_token(entry["token_path"])
+            placeholder = entry["placeholder"]
+
+            for tok, te, key in [
+                (self.pipe.tokenizer, self.pipe.text_encoder, "embed_te1"),
+                (self.pipe.tokenizer_2, self.pipe.text_encoder_2, "embed_te2"),
+            ]:
+                added = tok.add_tokens(placeholder)
+                if added > 0:
+                    te.resize_token_embeddings(len(tok))
+                tid = tok.convert_tokens_to_ids(placeholder)
+                with torch.no_grad():
+                    te.get_input_embeddings().weight.data[tid] = state[key].to(
+                        te.get_input_embeddings().weight.device,
+                        dtype=te.get_input_embeddings().weight.dtype,
+                    )
+            logger.info(f"Loaded personalization token {placeholder} for subject '{sid}'")
+
+        self._personalization = dict(registry)
         return self
 
     def generate(
@@ -100,20 +130,45 @@ class SDXLPipeline:
         total = len(prompts) * len(seeds)
         logger.info(f"Generating {total} images ({len(prompts)} prompts × {len(seeds)} seeds)")
 
+        pcfg = self.config.get("personalization", None)
+        use_attr = bool(pcfg and pcfg.get("inference", {}).get("use_attribute_prompt", True))
+        position = (pcfg.get("inference", {}).get("attribute_prompt_position", "prefix")
+                    if pcfg else "prefix")
+
         with tqdm(total=total, desc="Generating") as pbar:
             for prompt_entry in prompts:
                 prompt_text = prompt_entry["prompt"]
                 negative = prompt_entry.get("negative_prompt", "")
+                subject_id = prompt_entry.get("subject_id")
+
+                composed = prompt_text
+                used_placeholder = None
+                used_attr = None
+                if subject_id and subject_id in self._personalization:
+                    p_entry = self._personalization[subject_id]
+                    used_placeholder = p_entry["placeholder"]
+                    used_attr = p_entry["attribute_prompt"] if use_attr else ""
+                    # Explicit placement: prompt already contains <S*> verbatim
+                    if used_placeholder in prompt_text:
+                        composed = prompt_text
+                    elif position == "suffix":
+                        composed = f"{prompt_text}, {used_placeholder} {used_attr}".strip(", ")
+                    else:
+                        composed = f"{used_placeholder} {used_attr}, {prompt_text}".strip(", ")
 
                 for seed in seeds:
-                    image = self.generate(prompt_text, negative, seed=seed)
+                    image = self.generate(composed, negative, seed=seed)
 
                     filename = f"{prompt_entry['id']}_seed{seed}.png"
                     image_path = save_image(image, output_dir / filename)
 
                     metadata = {
                         "prompt_id": prompt_entry["id"],
-                        "prompt": prompt_text,
+                        "prompt": composed,
+                        "raw_prompt": prompt_text,
+                        "subject_id": subject_id,
+                        "placeholder": used_placeholder,
+                        "attribute_prompt": used_attr,
                         "negative_prompt": negative,
                         "seed": seed,
                         "height": gen_cfg.height,
