@@ -45,11 +45,20 @@ def main():
     results_dir.mkdir(parents=True, exist_ok=True)
     save_config(config, results_dir / "config.yaml")
 
+    personalization_registry: dict = {}
+
     if not args.skip_generate:
-        logger.info("--- Phase 1: Generation ---")
         pipeline = SDXLPipeline(config)
         pipeline.load()
         try:
+            pcfg = config.get("personalization", None)
+            if pcfg and bool(pcfg.get("enabled", False)):
+                logger.info("--- Phase 0: Personalization ---")
+                from src.personalization.runner import run_phase0
+                personalization_registry = run_phase0(config, pipeline.pipe, results_dir)
+                pipeline.load_personalization(personalization_registry)
+
+            logger.info("--- Phase 1: Generation ---")
             pipeline.generate_batch(prompts, config.paths.output_dir, experiment_name)
         finally:
             pipeline.unload()
@@ -76,7 +85,8 @@ def _print_summary(results: dict):
     print("\n" + "=" * 50)
     print("EVALUATION SUMMARY")
     print("=" * 50)
-    for key in ["fid", "clip_score", "inception_score", "aesthetic_score", "image_reward"]:
+    for key in ["fid", "clip_score", "inception_score", "aesthetic_score",
+                "image_reward", "clip_identity", "dino_identity"]:
         value = results.get(key)
         if value is None:
             continue
