@@ -148,13 +148,14 @@ class SDXLPipeline:
                     p_entry = self._personalization[subject_id]
                     used_placeholder = p_entry["placeholder"]
                     used_attr = p_entry["attribute_prompt"] if use_attr else ""
+                    subject_segment = f"{used_placeholder} {used_attr}".strip()
                     # Explicit placement: prompt already contains <S*> verbatim
                     if used_placeholder in prompt_text:
                         composed = prompt_text
                     elif position == "suffix":
-                        composed = f"{prompt_text}, {used_placeholder} {used_attr}".strip(", ")
+                        composed = ", ".join([prompt_text, subject_segment])
                     else:
-                        composed = f"{used_placeholder} {used_attr}, {prompt_text}".strip(", ")
+                        composed = ", ".join([subject_segment, prompt_text])
 
                 for seed in seeds:
                     image = self.generate(composed, negative, seed=seed)

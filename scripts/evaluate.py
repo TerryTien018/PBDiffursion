@@ -49,7 +49,8 @@ def _print_summary(results: dict):
     print("=" * 50)
     print(f"Images evaluated: {results.get('image_count', 'N/A')}")
 
-    for key in ["fid", "clip_score", "inception_score", "aesthetic_score", "image_reward"]:
+    for key in ["fid", "clip_score", "inception_score", "aesthetic_score",
+                "image_reward", "clip_identity", "dino_identity"]:
         value = results.get(key)
         if value is None:
             continue
