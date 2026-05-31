@@ -15,7 +15,7 @@ def list_subjects(reference_dir: str | Path) -> list[str]:
         return []
     subjects = []
     for child in sorted(reference_dir.iterdir()):
-        if child.is_dir() and any(child.glob("*.png")) or any(child.glob("*.jpg")) or any(child.glob("*.jpeg")):
+        if child.is_dir() and collect_images(child):
             subjects.append(child.name)
     return subjects
 
