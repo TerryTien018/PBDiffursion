@@ -29,6 +29,31 @@ DEFAULT_CONFIG = {
         "results_dir": "results",
         "prompts_file": None,
     },
+    "personalization": {
+        "enabled": False,
+        "reference_dir": "data/reference",
+        "subjects": [],
+        "vlm": {
+            "model": "Salesforce/blip2-opt-2.7b",
+            "max_attr_tokens": 60,
+            "prompt": "Describe the subject in 1-2 sentences focusing on colour, shape, texture, distinctive markings, and pose. Do not describe the background.",
+        },
+        "inversion": {
+            "num_steps": 80,
+            "learning_rate": 5.0e-3,
+            "lr_schedule": "cosine",
+            "lr_min": 1.0e-3,
+            "batch_size": 1,
+            "init_strategy": "clip_image",
+            "placeholder_token": "<S*>",
+            "save_intermediate": False,
+            "image_size": 512,
+        },
+        "inference": {
+            "use_attribute_prompt": True,
+            "attribute_prompt_position": "prefix",
+        },
+    },
 }
 
 
