@@ -122,6 +122,120 @@ class TokenInverter:
         # Per spec §2: condition on `attribute_prompt + <S*>` so the token absorbs residual identity.
         return f"{self.placeholder} {self.attribute_prompt}".strip()
 
+    def train(
+        self,
+        reference_images: list[Image.Image],
+        num_steps: int = 80,
+        learning_rate: float = 5e-3,
+        lr_min: float = 1e-3,
+        lr_schedule: str = "cosine",
+    ) -> dict:
+        """Run TI optimisation. Returns a training_log dict with per-step loss + wall time."""
+        if not self._added:
+            raise RuntimeError("Call add_token() before train().")
+
+        emb1, emb2 = self.freeze_all_but_new_token()
+        optim = torch.optim.AdamW([emb1, emb2], lr=learning_rate, weight_decay=0.0)
+
+        # Pre-tokenize the conditioning prompt once (it doesn't change between steps).
+        cond_text = self._conditioning_prompt()
+        tok1 = self.pipe.tokenizer(
+            cond_text, padding="max_length", max_length=self.pipe.tokenizer.model_max_length,
+            truncation=True, return_tensors="pt"
+        ).input_ids.to(self.device)
+        tok2 = self.pipe.tokenizer_2(
+            cond_text, padding="max_length", max_length=self.pipe.tokenizer_2.model_max_length,
+            truncation=True, return_tensors="pt"
+        ).input_ids.to(self.device)
+
+        # Pre-encode reference images into VAE latents (frozen).
+        tf = _image_transform(self.image_size)
+        with torch.no_grad():
+            ref_tensors = torch.stack([tf(im) for im in reference_images]).to(
+                self.device, dtype=self.pipe.vae.dtype
+            )
+            latents = self.pipe.vae.encode(ref_tensors).latent_dist.sample()
+            latents = latents * self.pipe.vae.config.scaling_factor  # SDXL latent scale
+
+        scheduler = self.pipe.scheduler
+        num_train_timesteps = scheduler.config.num_train_timesteps
+
+        log = {"steps": [], "loss": [], "lr": [], "wall_seconds": None}
+        t_start = time.time()
+
+        # Save the initial embedding rows so we can mask updates to OTHER rows.
+        emb1_initial = emb1.detach().clone()
+        emb2_initial = emb2.detach().clone()
+
+        for step in range(num_steps):
+            # LR schedule
+            if lr_schedule == "cosine":
+                progress = step / max(num_steps - 1, 1)
+                lr = lr_min + 0.5 * (learning_rate - lr_min) * (1 + math.cos(math.pi * progress))
+            else:
+                lr = learning_rate
+            for g in optim.param_groups:
+                g["lr"] = lr
+
+            # Sample a random ref image and a random noise level.
+            i = torch.randint(0, latents.shape[0], (1,)).item()
+            z0 = latents[i : i + 1]
+            noise = torch.randn_like(z0)
+            t = torch.randint(0, num_train_timesteps, (1,), device=self.device).long()
+            zt = scheduler.add_noise(z0, noise, t)
+
+            # Text conditioning: SDXL needs (prompt_embeds, pooled_prompt_embeds).
+            te1_out = self.pipe.text_encoder(tok1, output_hidden_states=True)
+            te2_out = self.pipe.text_encoder_2(tok2, output_hidden_states=True)
+            # SDXL convention: prompt_embeds = concat of penultimate hidden states from both encoders.
+            pe1 = te1_out.hidden_states[-2]
+            pe2 = te2_out.hidden_states[-2]
+            prompt_embeds = torch.cat([pe1, pe2], dim=-1)
+            pooled = te2_out[0]  # pooled output of te2 is the SDXL pooled embed
+
+            # SDXL UNet expects added_cond_kwargs with text_embeds + time_ids.
+            add_time_ids = torch.tensor(
+                [[self.image_size, self.image_size, 0, 0, self.image_size, self.image_size]],
+                dtype=prompt_embeds.dtype, device=self.device,
+            )
+            added = {"text_embeds": pooled, "time_ids": add_time_ids}
+
+            noise_pred = self.pipe.unet(zt, t, encoder_hidden_states=prompt_embeds, added_cond_kwargs=added).sample
+            loss = F.mse_loss(noise_pred.float(), noise.float())
+
+            optim.zero_grad()
+            loss.backward()
+
+            # Mask gradients on all rows except our new tokens.
+            with torch.no_grad():
+                if emb1.grad is not None:
+                    mask1 = torch.zeros_like(emb1.grad)
+                    mask1[self.token_id_te1] = 1.0
+                    emb1.grad *= mask1
+                if emb2.grad is not None:
+                    mask2 = torch.zeros_like(emb2.grad)
+                    mask2[self.token_id_te2] = 1.0
+                    emb2.grad *= mask2
+
+            optim.step()
+
+            # Defensive: restore any non-target rows that drifted from numerical noise.
+            with torch.no_grad():
+                row1 = emb1.data[self.token_id_te1].clone()
+                emb1.data.copy_(emb1_initial)
+                emb1.data[self.token_id_te1] = row1
+                row2 = emb2.data[self.token_id_te2].clone()
+                emb2.data.copy_(emb2_initial)
+                emb2.data[self.token_id_te2] = row2
+
+            log["steps"].append(step)
+            log["loss"].append(float(loss.item()))
+            log["lr"].append(float(lr))
+
+        log["wall_seconds"] = time.time() - t_start
+        logger.info(f"TI train done: {num_steps} steps in {log['wall_seconds']:.1f}s, final loss={log['loss'][-1]:.4f}")
+        return log
+
     def save(self, path: str | Path) -> Path:
         from src.personalization.checkpoint import save_token
 
