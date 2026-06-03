@@ -15,7 +15,7 @@ class VLMCaptioner:
     def __init__(
         self,
         model_name: str = "Salesforce/blip2-opt-2.7b",
-        prompt: str = "Describe the subject in 1-2 sentences focusing on colour, shape, texture, distinctive markings, and pose. Do not describe the background.",
+        prompt: str = "Question: Describe the main subject's appearance and distinctive features. Answer:",
         max_new_tokens: int = 60,
     ):
         self.model_name = model_name
@@ -47,8 +47,16 @@ class VLMCaptioner:
             inputs = self.processor(images=img, text=self.prompt, return_tensors="pt").to(
                 self.device, torch.float16 if self.device == "cuda" else torch.float32
             )
-            out_ids = self.model.generate(**inputs, max_new_tokens=self.max_new_tokens)
-            text = self.processor.batch_decode(out_ids, skip_special_tokens=True)[0].strip()
+            out_ids = self.model.generate(
+                **inputs, max_new_tokens=self.max_new_tokens, repetition_penalty=1.5
+            )
+            # BLIP2-OPT echoes the input prompt back in its output and does not follow
+            # long free-form instructions; decode only the newly generated continuation
+            # (everything after the prompt tokens) so we keep the description, not the
+            # question. repetition_penalty curbs the model's tendency to loop phrases.
+            input_len = inputs["input_ids"].shape[1]
+            gen_ids = out_ids[:, input_len:]
+            text = self.processor.batch_decode(gen_ids, skip_special_tokens=True)[0].strip()
             captions.append(text)
         # Pick the longest non-empty caption — heuristic for highest attribute coverage.
         best = max(captions, key=len) if captions else ""
@@ -69,5 +77,5 @@ if __name__ == "__main__":
     # Smoke: skip model load (too heavy for unit-smoke), just check construction.
     cap = VLMCaptioner()
     assert cap.model_name == "Salesforce/blip2-opt-2.7b"
-    assert cap.prompt.startswith("Describe")
+    assert cap.prompt.startswith("Question:")
     print("vlm_captioner smoke OK (construction only; full load requires GPU+download)")

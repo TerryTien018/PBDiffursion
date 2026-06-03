@@ -134,6 +134,18 @@ class TokenInverter:
         if not self._added:
             raise RuntimeError("Call add_token() before train().")
 
+        # Optimise the token embeddings in fp32. The text encoders load in fp16, but
+        # fp16 AdamW is numerically unstable: its eps (1e-8) underflows to 0 in fp16, so
+        # the first update can divide by ~0 and blow the embedding up to NaN (loss is
+        # finite at step 0, then NaN from step 1). Upcast both text encoders to fp32 for
+        # the duration of training; the UNet stays fp16 and we down-cast the conditioning
+        # before each UNet call. Restored to their original dtype before returning.
+        unet_dtype = self.pipe.unet.dtype
+        te1_dtype = self.pipe.text_encoder.dtype
+        te2_dtype = self.pipe.text_encoder_2.dtype
+        self.pipe.text_encoder.to(torch.float32)
+        self.pipe.text_encoder_2.to(torch.float32)
+
         emb1, emb2 = self.freeze_all_but_new_token()
         optim = torch.optim.AdamW([emb1, emb2], lr=learning_rate, weight_decay=0.0)
 
@@ -149,13 +161,22 @@ class TokenInverter:
         ).input_ids.to(self.device)
 
         # Pre-encode reference images into VAE latents (frozen).
+        # SDXL's VAE is numerically unstable in fp16 and emits NaN latents (the same
+        # reason the generation path force-upcasts it). Encode in fp32, then restore the
+        # VAE's dtype and bring the latents into the UNet's working dtype for training.
         tf = _image_transform(self.image_size)
+        vae = self.pipe.vae
+        vae_dtype = vae.dtype
+        upcast_vae = vae_dtype == torch.float16
         with torch.no_grad():
-            ref_tensors = torch.stack([tf(im) for im in reference_images]).to(
-                self.device, dtype=self.pipe.vae.dtype
-            )
-            latents = self.pipe.vae.encode(ref_tensors).latent_dist.sample()
-            latents = latents * self.pipe.vae.config.scaling_factor  # SDXL latent scale
+            ref_tensors = torch.stack([tf(im) for im in reference_images]).to(self.device)
+            if upcast_vae:
+                vae.to(torch.float32)
+            latents = vae.encode(ref_tensors.to(vae.dtype)).latent_dist.sample()
+            latents = latents * vae.config.scaling_factor  # SDXL latent scale
+            if upcast_vae:
+                vae.to(vae_dtype)
+            latents = latents.to(self.pipe.unet.dtype)
 
         scheduler = self.pipe.scheduler
         num_train_timesteps = scheduler.config.num_train_timesteps
@@ -190,13 +211,15 @@ class TokenInverter:
             # SDXL convention: prompt_embeds = concat of penultimate hidden states from both encoders.
             pe1 = te1_out.hidden_states[-2]
             pe2 = te2_out.hidden_states[-2]
-            prompt_embeds = torch.cat([pe1, pe2], dim=-1)
-            pooled = te2_out[0]  # pooled output of te2 is the SDXL pooled embed
+            # Down-cast the fp32 conditioning to the UNet's dtype (fp16). The cast is
+            # differentiable, so gradients still flow back to the fp32 token embeddings.
+            prompt_embeds = torch.cat([pe1, pe2], dim=-1).to(unet_dtype)
+            pooled = te2_out[0].to(unet_dtype)  # pooled output of te2 is the SDXL pooled embed
 
             # SDXL UNet expects added_cond_kwargs with text_embeds + time_ids.
             add_time_ids = torch.tensor(
                 [[self.image_size, self.image_size, 0, 0, self.image_size, self.image_size]],
-                dtype=prompt_embeds.dtype, device=self.device,
+                dtype=unet_dtype, device=self.device,
             )
             added = {"text_embeds": pooled, "time_ids": add_time_ids}
 
@@ -231,6 +254,11 @@ class TokenInverter:
             log["steps"].append(step)
             log["loss"].append(float(loss.item()))
             log["lr"].append(float(lr))
+
+        # Restore the text encoders to their original dtype; the learned row is cast
+        # back to fp16 along with them, matching the dtype used at generation time.
+        self.pipe.text_encoder.to(te1_dtype)
+        self.pipe.text_encoder_2.to(te2_dtype)
 
         log["wall_seconds"] = time.time() - t_start
         logger.info(f"TI train done: {num_steps} steps in {log['wall_seconds']:.1f}s, final loss={log['loss'][-1]:.4f}")
