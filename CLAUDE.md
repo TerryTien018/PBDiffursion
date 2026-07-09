@@ -20,6 +20,10 @@ After any `pip install`, immediately re-freeze the manifest so experiments stay 
 pip install <pkg> && pip freeze > requirements.txt
 ```
 
+Rebuilding the env from `requirements.txt` needs two workarounds, both documented in README's Environment Setup — a plain `pip install -r requirements.txt` fails. In short: set `PIP_CONSTRAINT` to a file pinning `setuptools<81` (so `clip` and `image-reward` can build against `pkg_resources`), and install `image-reward` last with `--no-deps` (its `#egg=clip-1.0` URL conflicts with the `#sha256=` pin for the same package).
+
+The env's `activate.d` hook points `HF_HOME`/`TORCH_HOME` at `/mnt/gen5_SSD/Terry/cache/`, and `~/.cache/ImageReward` is symlinked there too, since ImageReward hardcodes that path. Model caches must stay off `/home` — it is the smaller disk.
+
 ## Common Commands
 
 ```bash

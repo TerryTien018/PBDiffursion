@@ -48,8 +48,42 @@ PBDiffusion/
 ```bash
 conda create -n PBDiffusion python=3.13 -y
 conda activate PBDiffusion
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
-pip install -r requirements.txt
+
+# `clip` and `image-reward` build from GitHub source and their setup.py still
+# imports pkg_resources, which setuptools >= 81 no longer ships. Constrain the
+# build-isolation overlay so those two can be built.
+echo "setuptools<81" > /tmp/build-constraint.txt
+export PIP_CONSTRAINT=/tmp/build-constraint.txt
+
+# `image-reward` pins clip as `...#egg=clip-1.0` while requirements.txt pins the
+# same package as `...#sha256=...`. pip reads those as two conflicting direct
+# URLs and bails with ResolutionImpossible, so install it separately. Its
+# transitive deps are already pinned in requirements.txt, hence --no-deps.
+grep -v '^image-reward' requirements.txt > /tmp/req_main.txt
+pip install -r /tmp/req_main.txt --extra-index-url https://download.pytorch.org/whl/cu130
+pip install --no-deps "$(grep '^image-reward' requirements.txt)"
+
+unset PIP_CONSTRAINT
+```
+
+Verify the install — `torch.cuda.get_arch_list()` must contain your GPU's
+architecture (`sm_120` for RTX 50-series):
+
+```bash
+python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_arch_list())"
+python scripts/run_experiment.py --config configs/experiments/tiny_dog_haircut.yaml --num-images 1
+```
+
+### Cache location (optional)
+
+SDXL plus the evaluation models pull ~10 GB into `~/.cache`. To keep them on
+another disk, export `HF_HOME` and `TORCH_HOME` before running. `ImageReward`
+hardcodes `~/.cache/ImageReward` and ignores both, so symlink that path instead:
+
+```bash
+export HF_HOME=/path/to/big-disk/huggingface
+export TORCH_HOME=/path/to/big-disk/torch
+ln -sfn /path/to/big-disk/ImageReward ~/.cache/ImageReward
 ```
 
 ## Usage
