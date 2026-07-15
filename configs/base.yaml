@@ -31,20 +31,33 @@ personalization:
   enabled: false
   reference_dir: data/reference
   subjects: []
+  # subject_id -> class word, used for token init and evaluation text.
+  # Unlisted subjects fall back to the id minus trailing digits/underscores.
+  class_words: {}
   vlm:
     model: Salesforce/blip2-opt-2.7b
     max_attr_tokens: 60
-    prompt: "Describe the subject in 1-2 sentences focusing on colour, shape, texture, distinctive markings, and pose. Do not describe the background."
+    prompt: "Question: Describe the main subject's appearance and distinctive features. Answer:"
+    rerank:                  # CLIP re-rank of caption candidates vs reference photos
+      enabled: false
+      clip_model: null       # null -> evaluation.clip_model
+      clip_pretrained: null  # null -> evaluation.clip_pretrained
   inversion:
-    num_steps: 80
-    learning_rate: 5.0e-3
+    num_steps: 1000
+    learning_rate: 1.0e-3
     lr_schedule: cosine
-    lr_min: 1.0e-3
-    batch_size: 1
-    init_strategy: clip_image
+    lr_min: 1.0e-4
+    init_strategy: class_word
     placeholder_token: "<S*>"
-    save_intermediate: false
+    norm_clamp_ratio: 1.5
+    seed: 42
     image_size: 512
+    prompt_bank:
+      # null templates -> DEFAULT_PROMPT_TEMPLATES in token_inverter.py
+      templates: null
+      # probability a training step's prompt carries the VLM caption
+      # alongside the token; 0 = TI-only ablation
+      p_attribute: 0.5
   inference:
     use_attribute_prompt: true
     attribute_prompt_position: prefix

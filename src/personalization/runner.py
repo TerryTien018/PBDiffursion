@@ -13,10 +13,12 @@ from pathlib import Path
 import torch
 from omegaconf import DictConfig
 
+from src.personalization.caption_reranker import CaptionReranker, expand_candidates, pick_best
 from src.personalization.checkpoint import load_token
 from src.personalization.reference_loader import list_subjects, load_reference_images
 from src.personalization.token_inverter import TokenInverter
 from src.personalization.vlm_captioner import VLMCaptioner
+from src.utils.config import class_word_for
 from src.utils.io import ensure_dir
 from src.utils.logging import setup_logger
 
@@ -49,18 +51,62 @@ def run_phase0(
     ).load()
 
     captions: dict[str, str] = {}
+    raw_by_sid: dict[str, list[str]] = {}
     try:
         for sid in subjects:
             imgs = load_reference_images(
                 ref_dir, sid,
                 image_size=int(pcfg.inversion.image_size),
             )
-            captions[sid] = captioner.caption(imgs)
+            clean, raw = captioner.caption(imgs, return_raw=True)
+            captions[sid] = clean
+            raw_by_sid[sid] = raw
             sub_out = ensure_dir(out_root / sid)
-            (sub_out / "attribute_prompt.txt").write_text(captions[sid], encoding="utf-8")
+            (sub_out / "attribute_prompt.txt").write_text(clean, encoding="utf-8")
+            (sub_out / "attribute_prompt_raw.txt").write_text("\n".join(raw), encoding="utf-8")
     finally:
         captioner.unload()
         torch.cuda.empty_cache()
+
+    # --- Stage 1.5: optional CLIP re-rank of caption candidates against reference
+    # photos. Runs after the VLM is unloaded (sequential-load convention). Overwrites
+    # attribute_prompt.txt so training and generation both consume the re-ranked pick.
+    rcfg = pcfg.vlm.rerank
+    if bool(rcfg.enabled):
+        reranker = CaptionReranker(
+            clip_model=rcfg.clip_model or config.evaluation.clip_model,
+            clip_pretrained=rcfg.clip_pretrained or config.evaluation.clip_pretrained,
+        ).load()
+        try:
+            for sid in subjects:
+                candidates = expand_candidates(raw_by_sid[sid])
+                imgs = load_reference_images(
+                    ref_dir, sid,
+                    image_size=int(pcfg.inversion.image_size),
+                )
+                scores = reranker.score(candidates, imgs)
+                best = pick_best(candidates, scores)
+                captions[sid] = best
+                sub_out = out_root / sid
+                (sub_out / "attribute_prompt.txt").write_text(best, encoding="utf-8")
+                ranking = sorted(zip(candidates, scores), key=lambda cs: -cs[1])
+                (sub_out / "attribute_prompt_rerank.json").write_text(
+                    json.dumps(
+                        {
+                            "selected": best,
+                            "candidates": [
+                                {"caption": c, "clip_score": round(s, 4)}
+                                for c, s in ranking
+                            ],
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                logger.info(f"[Phase 0] Re-ranked caption for '{sid}': {best!r}")
+        finally:
+            reranker.unload()
+            torch.cuda.empty_cache()
 
     # --- Stage 2: TI training per subject. SDXL pipe is already loaded by caller. ---
     registry: dict[str, dict] = {}
@@ -71,18 +117,11 @@ def run_phase0(
             sdxl_pipe=sdxl_pipe,
             subject_id=sid,
             attribute_prompt=captions[sid],
-            placeholder_template=pcfg.inversion.placeholder_token,
-            init_strategy=pcfg.inversion.init_strategy,
-            image_size=int(pcfg.inversion.image_size),
+            inversion_cfg=pcfg.inversion,
+            class_word=class_word_for(sid, config),
         )
-        inverter.add_token(imgs)
-        log = inverter.train(
-            reference_images=imgs,
-            num_steps=int(pcfg.inversion.num_steps),
-            learning_rate=float(pcfg.inversion.learning_rate),
-            lr_min=float(pcfg.inversion.lr_min),
-            lr_schedule=str(pcfg.inversion.lr_schedule),
-        )
+        inverter.add_token()
+        log = inverter.train(reference_images=imgs)
         sub_out = out_root / sid
         token_path = inverter.save(sub_out / "token.pt")
         (sub_out / "training_log.json").write_text(json.dumps(log, indent=2))
@@ -91,6 +130,7 @@ def run_phase0(
             "attribute_prompt": captions[sid],
             "token_path": str(token_path),
             "placeholder": inverter.placeholder,
+            "class_word": class_word_for(sid, config),
         }
 
     # Verify each saved token round-trips.

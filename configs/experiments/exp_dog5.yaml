@@ -1,0 +1,22 @@
+paths:
+  prompts_file: data/prompts/dog5.csv
+
+generation:
+  seeds: [42, 123]
+  guidance_scale: 7.5
+  num_inference_steps: 50
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5]
+  inversion:
+    num_steps: 100
+    image_size: 512
+
+evaluation:
+  metrics:
+    - clip_score
+    - aesthetic_score
+    - clip_identity
+    - dino_identity

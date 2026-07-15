@@ -10,6 +10,28 @@ from src.utils.logging import setup_logger
 
 logger = setup_logger(__name__)
 
+# The attribute prompt rides along with the token inside every training and
+# generation prompt, so pose/location phrases in it override the actual scene
+# ("sitting on the couch" put every generation on a couch). Cut them off.
+_CONTEXT_MARKERS = (
+    " sitting", " standing", " lying", " laying", " sleeping", " resting",
+    " on top", " on the", " on a", " in the", " in a", " at the", " at a",
+    " next to", " in front of", " behind", " looking", " staring", " playing",
+    " against", " near",
+)
+
+
+def _strip_context(caption: str) -> str:
+    """Keep the appearance segment of a caption: cut at the first pose/location phrase."""
+    low = caption.lower()
+    cut = len(caption)
+    for marker in _CONTEXT_MARKERS:
+        i = low.find(marker)
+        if 0 < i < cut:
+            cut = i
+    out = caption[:cut].strip(" ,.")
+    return out if out else caption.strip()
+
 
 class VLMCaptioner:
     def __init__(
@@ -38,8 +60,9 @@ class VLMCaptioner:
         return self
 
     @torch.no_grad()
-    def caption(self, images: Iterable[Image.Image]) -> str:
-        """Caption each image, then return the longest caption (most attribute-dense)."""
+    def caption(self, images: Iterable[Image.Image], return_raw: bool = False):
+        """Caption each image, strip pose/location context, return the longest cleaned
+        caption (most attribute-dense). With return_raw, also return the raw captions."""
         if self.model is None:
             raise RuntimeError("VLM not loaded. Call .load() first.")
         captions = []
@@ -58,9 +81,12 @@ class VLMCaptioner:
             gen_ids = out_ids[:, input_len:]
             text = self.processor.batch_decode(gen_ids, skip_special_tokens=True)[0].strip()
             captions.append(text)
-        # Pick the longest non-empty caption — heuristic for highest attribute coverage.
-        best = max(captions, key=len) if captions else ""
-        logger.info(f"VLM caption: {best!r}")
+        # Pick the longest non-empty cleaned caption — heuristic for attribute coverage.
+        cleaned = [_strip_context(c) for c in captions]
+        best = max(cleaned, key=len) if cleaned else ""
+        logger.info(f"VLM caption: {best!r} (raw: {captions!r})")
+        if return_raw:
+            return best, captions
         return best
 
     def unload(self) -> None:

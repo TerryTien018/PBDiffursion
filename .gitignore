@@ -76,3 +76,4 @@ Thumbs.db
 # Cache
 .cache/
 *.zip
+tmp/

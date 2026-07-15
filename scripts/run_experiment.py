@@ -64,6 +64,12 @@ def main():
             pipeline.unload()
     else:
         logger.info("Skipping generation (--skip-generate)")
+        pcfg = config.get("personalization", None)
+        if pcfg and bool(pcfg.get("enabled", False)):
+            logger.warning(
+                "--skip-generate also skips personalization Phase 0; "
+                f"images in {output_dir} must already come from a personalized run"
+            )
 
     if not args.skip_evaluate:
         logger.info("--- Phase 2: Evaluation ---")
@@ -90,9 +96,15 @@ def _print_summary(results: dict):
         value = results.get(key)
         if value is None:
             continue
-        if isinstance(value, dict) and "mean" in value:
-            extra = f" ± {value['std']:.4f}" if "std" in value else ""
-            print(f"  {key}: {value['mean']:.4f}{extra}")
+        if isinstance(value, dict):
+            if "error" in value:
+                print(f"  {key}: ERROR - {value['error']}")
+            elif value.get("mean") is not None:
+                std = value.get("std")
+                extra = f" ± {std:.4f}" if isinstance(std, (int, float)) else ""
+                print(f"  {key}: {value['mean']:.4f}{extra}")
+            else:
+                print(f"  {key}: n/a (no valid scores)")
         elif isinstance(value, (int, float)):
             print(f"  {key}: {value:.4f}")
     print("=" * 50)

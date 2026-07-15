@@ -1,0 +1,29 @@
+# PA-TI on dog5 with CLIP re-ranked attribute caption (fixes exp011's hallucinated
+# BLIP-2 tail "of German shepherd..." that dragged coat color to black-and-tan).
+# Single-variable change vs exp011_pati_dog5: personalization.vlm.rerank.enabled.
+# Scale: floor DINO 0.330 (exp012 class baseline) / gate 0.55 / probe P3 0.79-0.81 /
+# ceiling 0.871 (leave-one-out).
+paths:
+  prompts_file: data/prompts/dog5.csv
+
+generation:
+  seeds: [42, 123]
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5]
+  class_words:
+    dog5: dog
+  vlm:
+    rerank:
+      enabled: true
+  inversion:
+    num_steps: 1500
+
+evaluation:
+  metrics:
+    - clip_score
+    - aesthetic_score
+    - clip_identity
+    - dino_identity

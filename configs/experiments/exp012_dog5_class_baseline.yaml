@@ -1,0 +1,15 @@
+# Identity lower bound: the dog5 evaluation prompts with a plain class word ("a dog")
+# and no personalization. dino/clip_identity of these generations against the dog5
+# reference photos is the floor any personalization method must beat.
+paths:
+  prompts_file: data/prompts/dog5_class_baseline.csv
+
+generation:
+  seeds: [42, 123]
+
+evaluation:
+  metrics:
+    - clip_score
+    - aesthetic_score
+    - clip_identity
+    - dino_identity

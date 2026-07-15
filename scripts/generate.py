@@ -36,6 +36,13 @@ def main():
     logger.info(f"Experiment: {experiment_name}")
     logger.info(f"Prompts: {len(prompts)}, Seeds: {config.generation.seeds}")
 
+    pcfg = config.get("personalization", None)
+    if pcfg and bool(pcfg.get("enabled", False)):
+        logger.warning(
+            "personalization.enabled is set, but generate.py does not run Phase 0 — "
+            "placeholder tokens would be treated as literal text. Use run_experiment.py."
+        )
+
     pipeline = SDXLPipeline(config)
     pipeline.load()
 

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import torch
 from omegaconf import DictConfig
 
-from src.utils.io import collect_images, ensure_dir, save_metadata
+from src.utils.config import class_word_for
+from src.utils.io import collect_images, ensure_dir, load_metadata, save_metadata
 from src.utils.logging import setup_logger
 
 logger = setup_logger(__name__)
@@ -16,6 +18,80 @@ AVAILABLE_METRICS = [
     "fid", "clip_score", "inception_score", "aesthetic_score", "image_reward",
     "clip_identity", "dino_identity",
 ]
+
+_PLACEHOLDER_RE = re.compile(r"<([^<>]+)>")
+
+
+def _evaluation_text(text: str, config: DictConfig) -> str:
+    """Replace <placeholder> tokens with 'a {class word}' — the evaluation CLIP/reward models
+    never learned the personalization token, so the literal placeholder would distort scores."""
+    text = _PLACEHOLDER_RE.sub(lambda m: f"a {class_word_for(m.group(1), config)}", text)
+    return re.sub(r"\s{2,}", " ", text).strip(" ,")
+
+
+def _align_from_metadata(image_paths: list[Path], image_dir: Path) -> list[dict | None] | None:
+    """Match each image to its generation_metadata.json entry by filename.
+    Returns None when no usable metadata exists (caller falls back to prompt expansion)."""
+    meta_path = image_dir / "generation_metadata.json"
+    if not meta_path.exists():
+        return None
+    try:
+        entries = load_metadata(meta_path)
+    except Exception as e:
+        logger.warning(f"Could not read {meta_path}: {e}")
+        return None
+    if not isinstance(entries, list):
+        return None
+    by_name = {Path(e["image_path"]).name: e for e in entries if e.get("image_path")}
+    aligned = [by_name.get(p.name) for p in image_paths]
+    matched = sum(a is not None for a in aligned)
+    if matched < len(aligned):
+        logger.warning(
+            f"{len(aligned) - matched}/{len(aligned)} images missing from metadata; "
+            "prompt-conditioned metrics skip them"
+        )
+    logger.info(f"Aligned {matched}/{len(aligned)} images via generation_metadata.json")
+    return aligned
+
+
+def _align_prompts(
+    image_paths: list[Path],
+    image_dir: Path,
+    prompts: list[dict] | None,
+    config: DictConfig,
+) -> tuple[list[str | None], list[str | None]]:
+    """Per-image evaluation texts and subject_ids, aligned to image_paths.
+
+    Prefers generation_metadata.json (exact, order-independent). Falls back to expanding
+    the prompt list sorted by id, which matches the sorted `<id>_seed<seed>.png` filenames
+    only when every prompt produced the same number of images — hence the warning."""
+    aligned = _align_from_metadata(image_paths, image_dir)
+    if aligned is not None:
+        texts = [
+            _evaluation_text(e.get("raw_prompt") or e["prompt"], config) if e else None
+            for e in aligned
+        ]
+        subjects = [e.get("subject_id") if e else None for e in aligned]
+        return texts, subjects
+
+    if prompts:
+        entries = sorted(prompts, key=lambda p: str(p["id"]))
+        if len(image_paths) % len(entries) == 0:
+            repeat = len(image_paths) // len(entries)
+            logger.warning(
+                "No generation_metadata.json — aligning by id-sorted filename convention "
+                f"({len(entries)} prompts × {repeat}); regenerate metadata for exact alignment"
+            )
+            expanded = [e for e in entries for _ in range(repeat)]
+            texts = [_evaluation_text(e["prompt"], config) for e in expanded]
+            subjects = [e.get("subject_id") for e in expanded]
+            return texts, subjects
+        logger.warning(
+            f"Cannot align {len(entries)} prompts to {len(image_paths)} images "
+            "(no metadata, counts not a multiple) — prompt-conditioned metrics will skip"
+        )
+
+    return [None] * len(image_paths), [None] * len(image_paths)
 
 
 def run_evaluation(
@@ -32,13 +108,8 @@ def run_evaluation(
     requested = config.evaluation.get("metrics", AVAILABLE_METRICS)
     logger.info(f"Running metrics: {requested} on {len(image_paths)} images")
 
-    prompt_texts = None
-    if prompts:
-        prompt_texts = [p["prompt"] for p in prompts]
-        if len(prompt_texts) != len(image_paths) and len(image_paths) % len(prompt_texts) == 0:
-            repeat = len(image_paths) // len(prompt_texts)
-            logger.info(f"Expanding {len(prompt_texts)} prompts × {repeat} to match {len(image_paths)} images")
-            prompt_texts = [t for t in prompt_texts for _ in range(repeat)]
+    prompt_texts, subjects_per_image = _align_prompts(image_paths, image_dir, prompts, config)
+    prompted_pairs = [(p, t) for p, t in zip(image_paths, prompt_texts) if t]
 
     results = {"image_count": len(image_paths), "image_dir": str(image_dir)}
 
@@ -55,11 +126,12 @@ def run_evaluation(
                     results["fid"] = None
 
             elif metric_name == "clip_score":
-                if prompt_texts and len(prompt_texts) == len(image_paths):
+                if prompted_pairs:
                     from src.evaluation.clip_score import compute_clip_score
-                    results["clip_score"] = compute_clip_score(image_paths, prompt_texts)
+                    imgs, texts = zip(*prompted_pairs)
+                    results["clip_score"] = compute_clip_score(list(imgs), list(texts))
                 else:
-                    logger.warning("CLIP Score skipped: prompt count != image count")
+                    logger.warning("CLIP Score skipped: no prompt-aligned images")
                     results["clip_score"] = None
 
             elif metric_name == "inception_score":
@@ -71,48 +143,37 @@ def run_evaluation(
                 results["aesthetic_score"] = compute_aesthetic_score(image_paths)
 
             elif metric_name == "image_reward":
-                if prompt_texts and len(prompt_texts) == len(image_paths):
+                if prompted_pairs:
                     from src.evaluation.image_reward import compute_image_reward
-                    results["image_reward"] = compute_image_reward(image_paths, prompt_texts)
+                    imgs, texts = zip(*prompted_pairs)
+                    results["image_reward"] = compute_image_reward(list(imgs), list(texts))
                 else:
-                    logger.warning("ImageReward skipped: prompt count != image count")
+                    logger.warning("ImageReward skipped: no prompt-aligned images")
                     results["image_reward"] = None
 
             elif metric_name == "clip_identity":
-                subjects = [p.get("subject_id") for p in prompts] if prompts else None
-                if subjects and len(subjects) == len(image_paths):
-                    pass
-                elif subjects and len(image_paths) % len(subjects) == 0:
-                    repeat = len(image_paths) // len(subjects)
-                    subjects = [s for s in subjects for _ in range(repeat)]
+                if any(subjects_per_image):
+                    ref_dir = reference_dir or config.paths.get("reference_dir")
+                    from src.evaluation.clip_identity import compute_clip_identity
+                    results["clip_identity"] = compute_clip_identity(
+                        image_paths, ref_dir, subjects_per_image,
+                        clip_model=config.evaluation.get("clip_model", "ViT-L-14"),
+                        clip_pretrained=config.evaluation.get("clip_pretrained", "openai"),
+                    )
                 else:
-                    logger.warning("clip_identity skipped: cannot align subjects to images")
+                    logger.warning("clip_identity skipped: no image has a subject_id")
                     results["clip_identity"] = None
-                    torch.cuda.empty_cache()
-                    continue
-                ref_dir = reference_dir or config.paths.get("reference_dir")
-                from src.evaluation.clip_identity import compute_clip_identity
-                results["clip_identity"] = compute_clip_identity(
-                    image_paths, ref_dir, subjects,
-                    clip_model=config.evaluation.get("clip_model", "ViT-L-14"),
-                    clip_pretrained=config.evaluation.get("clip_pretrained", "openai"),
-                )
 
             elif metric_name == "dino_identity":
-                subjects = [p.get("subject_id") for p in prompts] if prompts else None
-                if subjects and len(subjects) == len(image_paths):
-                    pass
-                elif subjects and len(image_paths) % len(subjects) == 0:
-                    repeat = len(image_paths) // len(subjects)
-                    subjects = [s for s in subjects for _ in range(repeat)]
+                if any(subjects_per_image):
+                    ref_dir = reference_dir or config.paths.get("reference_dir")
+                    from src.evaluation.dino_identity import compute_dino_identity
+                    results["dino_identity"] = compute_dino_identity(
+                        image_paths, ref_dir, subjects_per_image
+                    )
                 else:
-                    logger.warning("dino_identity skipped: cannot align subjects to images")
+                    logger.warning("dino_identity skipped: no image has a subject_id")
                     results["dino_identity"] = None
-                    torch.cuda.empty_cache()
-                    continue
-                ref_dir = reference_dir or config.paths.get("reference_dir")
-                from src.evaluation.dino_identity import compute_dino_identity
-                results["dino_identity"] = compute_dino_identity(image_paths, ref_dir, subjects)
 
             else:
                 logger.warning(f"Unknown metric: {metric_name}")

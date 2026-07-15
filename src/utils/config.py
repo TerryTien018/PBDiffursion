@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from omegaconf import OmegaConf, DictConfig
@@ -33,21 +34,39 @@ DEFAULT_CONFIG = {
         "enabled": False,
         "reference_dir": "data/reference",
         "subjects": [],
+        # subject_id -> class word, used for token init and evaluation text.
+        # Unlisted subjects fall back to the id minus trailing digits/underscores.
+        "class_words": {},
         "vlm": {
             "model": "Salesforce/blip2-opt-2.7b",
             "max_attr_tokens": 60,
             "prompt": "Question: Describe the main subject's appearance and distinctive features. Answer:",
+            # CLIP re-rank of caption candidates against the reference photos, replacing
+            # the longest-cleaned-caption heuristic (which picked BLIP-2's hallucinated
+            # tail in exp011). null clip_model/pretrained -> reuse evaluation's CLIP.
+            "rerank": {
+                "enabled": False,
+                "clip_model": None,
+                "clip_pretrained": None,
+            },
         },
         "inversion": {
-            "num_steps": 80,
-            "learning_rate": 5.0e-3,
+            "num_steps": 1000,
+            "learning_rate": 1.0e-3,
             "lr_schedule": "cosine",
-            "lr_min": 1.0e-3,
-            "batch_size": 1,
-            "init_strategy": "clip_image",
+            "lr_min": 1.0e-4,
+            "init_strategy": "class_word",
             "placeholder_token": "<S*>",
-            "save_intermediate": False,
+            "norm_clamp_ratio": 1.5,
+            "seed": 42,
             "image_size": 512,
+            "prompt_bank": {
+                # null templates -> DEFAULT_PROMPT_TEMPLATES in token_inverter.py
+                "templates": None,
+                # probability a training step's prompt carries the VLM caption
+                # alongside the token; 0 = TI-only ablation
+                "p_attribute": 0.5,
+            },
         },
         "inference": {
             "use_attribute_prompt": True,
@@ -55,6 +74,14 @@ DEFAULT_CONFIG = {
         },
     },
 }
+
+
+def class_word_for(subject_id: str, config: DictConfig) -> str:
+    """Class word for a subject (token init + evaluation text)."""
+    words = OmegaConf.select(config, "personalization.class_words") or {}
+    if subject_id in words and words[subject_id]:
+        return str(words[subject_id])
+    return re.sub(r"[\d_]+$", "", subject_id).replace("_", " ") or "subject"
 
 
 def load_config(config_path: str | Path | None = None, overrides: list[str] | None = None) -> DictConfig:

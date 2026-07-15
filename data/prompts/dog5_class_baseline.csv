@@ -1,0 +1,5 @@
+id,prompt,negative_prompt,category,subject_id
+dog5_recon,a photo of a dog,"lowres, blurry, deformed, extra limbs",reconstruction,dog5
+dog5_snow,a dog playing in the snow,"lowres, blurry, deformed, extra limbs",recontextualization,dog5
+dog5_hat,a dog wearing a tiny red hat,"lowres, blurry, deformed, extra limbs",recontextualization,dog5
+dog5_beach,a dog sitting on a sandy beach at sunset,"lowres, blurry, deformed, extra limbs",recontextualization,dog5

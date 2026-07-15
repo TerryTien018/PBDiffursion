@@ -1,0 +1,24 @@
+# PA-TI on DreamBooth subject dog5: prompt-augmented textual inversion.
+# Compare against exp012_dog5_class_baseline (identity floor) and the
+# leave-one-out reference ceiling (DINO ~0.87 / CLIP-I ~0.95).
+paths:
+  prompts_file: data/prompts/dog5.csv
+
+generation:
+  seeds: [42, 123]
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5]
+  class_words:
+    dog5: dog
+  inversion:
+    num_steps: 1500
+
+evaluation:
+  metrics:
+    - clip_score
+    - aesthetic_score
+    - clip_identity
+    - dino_identity

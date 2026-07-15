@@ -57,9 +57,12 @@ def _print_summary(results: dict):
         if isinstance(value, dict):
             if "error" in value:
                 print(f"  {key}: ERROR - {value['error']}")
-            elif "mean" in value:
-                extra = f" ± {value['std']:.4f}" if "std" in value else ""
+            elif value.get("mean") is not None:
+                std = value.get("std")
+                extra = f" ± {std:.4f}" if isinstance(std, (int, float)) else ""
                 print(f"  {key}: {value['mean']:.4f}{extra}")
+            else:
+                print(f"  {key}: n/a (no valid scores)")
         elif isinstance(value, (int, float)):
             print(f"  {key}: {value:.4f}")
     print("=" * 50)

@@ -8,6 +8,7 @@ from PIL import Image
 from omegaconf import DictConfig
 from tqdm import tqdm
 
+from src.generation.prompt_utils import DEFAULT_NEGATIVE_PROMPT
 from src.utils.io import ensure_dir, save_image, save_metadata
 from src.utils.logging import setup_logger
 
@@ -138,7 +139,7 @@ class SDXLPipeline:
         with tqdm(total=total, desc="Generating") as pbar:
             for prompt_entry in prompts:
                 prompt_text = prompt_entry["prompt"]
-                negative = prompt_entry.get("negative_prompt", "")
+                negative = prompt_entry.get("negative_prompt", "") or DEFAULT_NEGATIVE_PROMPT
                 subject_id = prompt_entry.get("subject_id")
 
                 composed = prompt_text
@@ -148,10 +149,13 @@ class SDXLPipeline:
                     p_entry = self._personalization[subject_id]
                     used_placeholder = p_entry["placeholder"]
                     used_attr = p_entry["attribute_prompt"] if use_attr else ""
-                    subject_segment = f"{used_placeholder} {used_attr}".strip()
-                    # Explicit placement: prompt already contains <S*> verbatim
+                    # Same "token, caption" apposition the token was trained with.
+                    subject_segment = (
+                        f"{used_placeholder}, {used_attr}" if used_attr else used_placeholder
+                    )
                     if used_placeholder in prompt_text:
-                        composed = prompt_text
+                        # Explicit placement: substitute the segment where the token sits
+                        composed = prompt_text.replace(used_placeholder, subject_segment)
                     elif position == "suffix":
                         composed = ", ".join([prompt_text, subject_segment])
                     else:
