@@ -216,11 +216,17 @@ class TokenInverter:
         vae = self.pipe.vae
         vae_dtype = vae.dtype
         upcast_vae = vae_dtype == torch.float16
+        # Seed the VAE posterior sample: latent_dist.sample() draws mean + std*randn,
+        # and without a generator it pulls from global RNG, so every run gets different
+        # reference latents -> the learned token diverges run-to-run (cos ~0.63) and
+        # identity metrics swing by ~0.16 DINO. A CPU generator keeps training
+        # reproducible at fixed seed. randn_tensor moves the CPU draw to device.
+        vae_gen = torch.Generator(device="cpu").manual_seed(seed)
         with torch.no_grad():
             ref_tensors = torch.stack([tf(im) for im in reference_images]).to(self.device)
             if upcast_vae:
                 vae.to(torch.float32)
-            latents = vae.encode(ref_tensors.to(vae.dtype)).latent_dist.sample()
+            latents = vae.encode(ref_tensors.to(vae.dtype)).latent_dist.sample(generator=vae_gen)
             latents = latents * vae.config.scaling_factor  # SDXL latent scale
             if upcast_vae:
                 vae.to(vae_dtype)
