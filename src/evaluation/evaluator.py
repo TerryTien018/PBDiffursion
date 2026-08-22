@@ -1,10 +1,27 @@
-"""Unified evaluator — runs selected metrics sequentially to conserve VRAM."""
+"""Unified evaluator — runs selected metrics sequentially to conserve VRAM.
+
+Metrics are declared in `REGISTRY`, one `MetricSpec` each, next to nothing else.
+A spec states its name, what inputs it needs, whether its scores align to the
+prompt-filtered subset, and how config maps to its parameters. `run_evaluation`
+is then a single loop: check needs, run, attach the per-subject breakdown, free
+VRAM. Adding a metric is one entry — it used to be five edit sites (the metric
+list, the if/elif chain, the summary order, the prompt-filtered tuple, and the
+config default), which is how `config.evaluation.clip_model` came to reach
+clip_identity but not clip_score.
+
+The sequential lazy-load convention is unchanged and now enforced in one place:
+each runner imports its model inside the call, and the loop empties the cache
+after every metric. Loading FID + CLIP + Aesthetic + ImageReward at once OOMs
+typical GPUs.
+"""
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, stdev
+from typing import Callable
 
 import torch
 from omegaconf import DictConfig
@@ -14,11 +31,6 @@ from src.utils.io import collect_images, ensure_dir, load_metadata, save_metadat
 from src.utils.logging import setup_logger
 
 logger = setup_logger(__name__)
-
-AVAILABLE_METRICS = [
-    "fid", "clip_score", "inception_score", "aesthetic_score", "image_reward",
-    "clip_identity", "dino_identity",
-]
 
 _PLACEHOLDER_RE = re.compile(r"<([^<>]+)>")
 
@@ -95,9 +107,140 @@ def _align_prompts(
     return [None] * len(image_paths), [None] * len(image_paths)
 
 
-# Metrics scored over the prompt-filtered image subset rather than every image; their
-# `scores` align to `prompted_subjects`, not to the full `subjects_per_image`.
-_PROMPT_FILTERED_METRICS = ("clip_score", "image_reward")
+@dataclass(frozen=True)
+class EvaluationContext:
+    """Everything the metrics draw on, resolved once before the loop."""
+
+    image_dir: Path
+    image_paths: list[Path]
+    # (path, evaluation text) for images that could be aligned to a prompt.
+    prompted_pairs: list[tuple[Path, str]]
+    # subject_ids aligned to prompted_pairs (NOT to image_paths).
+    prompted_subjects: list[str | None]
+    # subject_ids aligned to image_paths.
+    subjects_per_image: list[str | None]
+    reference_dir: str | None
+    config: DictConfig
+
+    @property
+    def prompted_images(self) -> list[Path]:
+        return [p for p, _ in self.prompted_pairs]
+
+    @property
+    def prompted_texts(self) -> list[str]:
+        return [t for _, t in self.prompted_pairs]
+
+    def clip_checkpoint(self) -> tuple[str, str]:
+        """The CLIP the evaluation is configured to use. Every CLIP-backed metric
+        must read it from here — hand-wiring is what let clip_score drift."""
+        ev = self.config.evaluation
+        return (
+            ev.get("clip_model", "ViT-L-14") or "ViT-L-14",
+            ev.get("clip_pretrained", "openai") or "openai",
+        )
+
+
+# A requirement is a named precondition plus the reason logged when it is unmet.
+# Unmet requirements skip the metric with a warning and a None result — partial
+# results stay usable rather than failing the whole run.
+_REQUIREMENTS: dict[str, tuple[Callable[[EvaluationContext], bool], str]] = {
+    "prompts": (
+        lambda ctx: bool(ctx.prompted_pairs),
+        "no prompt-aligned images",
+    ),
+    "subjects": (
+        lambda ctx: any(ctx.subjects_per_image),
+        "no image has a subject_id",
+    ),
+    "reference_images": (
+        lambda ctx: bool(
+            ctx.reference_dir
+            and Path(ctx.reference_dir).exists()
+            and list(Path(ctx.reference_dir).iterdir())
+        ),
+        "no reference images available",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class MetricSpec:
+    """One metric's declaration. Lives next to the metric, not in a dispatcher."""
+
+    name: str
+    run: Callable[[EvaluationContext], object]
+    # Preconditions from _REQUIREMENTS; unmet -> skipped with a warning.
+    needs: tuple[str, ...] = ()
+    # True when the metric scores the prompt-filtered subset, so its per-image
+    # `scores` align to prompted_subjects rather than subjects_per_image.
+    prompt_filtered: bool = False
+
+
+def _run_fid(ctx: EvaluationContext):
+    from src.evaluation.fid import compute_fid
+
+    return compute_fid(ctx.image_dir, ctx.reference_dir)
+
+
+def _run_clip_score(ctx: EvaluationContext):
+    from src.evaluation.clip_score import compute_clip_score
+
+    model, pretrained = ctx.clip_checkpoint()
+    return compute_clip_score(
+        ctx.prompted_images, ctx.prompted_texts,
+        model_name=model, pretrained=pretrained,
+    )
+
+
+def _run_inception_score(ctx: EvaluationContext):
+    from src.evaluation.inception_score import compute_inception_score
+
+    return compute_inception_score(ctx.image_paths)
+
+
+def _run_aesthetic_score(ctx: EvaluationContext):
+    from src.evaluation.aesthetic import compute_aesthetic_score
+
+    return compute_aesthetic_score(ctx.image_paths)
+
+
+def _run_image_reward(ctx: EvaluationContext):
+    from src.evaluation.image_reward import compute_image_reward
+
+    return compute_image_reward(ctx.prompted_images, ctx.prompted_texts)
+
+
+def _run_clip_identity(ctx: EvaluationContext):
+    from src.evaluation.clip_identity import compute_clip_identity
+
+    model, pretrained = ctx.clip_checkpoint()
+    return compute_clip_identity(
+        ctx.image_paths, ctx.reference_dir, ctx.subjects_per_image,
+        clip_model=model, clip_pretrained=pretrained,
+    )
+
+
+def _run_dino_identity(ctx: EvaluationContext):
+    from src.evaluation.dino_identity import compute_dino_identity
+
+    return compute_dino_identity(
+        ctx.image_paths, ctx.reference_dir, ctx.subjects_per_image
+    )
+
+
+# Registry order is execution order and summary order.
+REGISTRY: tuple[MetricSpec, ...] = (
+    MetricSpec("fid", _run_fid, needs=("reference_images",)),
+    MetricSpec("clip_score", _run_clip_score, needs=("prompts",), prompt_filtered=True),
+    MetricSpec("inception_score", _run_inception_score),
+    MetricSpec("aesthetic_score", _run_aesthetic_score),
+    MetricSpec("image_reward", _run_image_reward, needs=("prompts",), prompt_filtered=True),
+    MetricSpec("clip_identity", _run_clip_identity, needs=("subjects",)),
+    MetricSpec("dino_identity", _run_dino_identity, needs=("subjects",)),
+)
+
+_BY_NAME = {spec.name: spec for spec in REGISTRY}
+AVAILABLE_METRICS = [spec.name for spec in REGISTRY]
 
 
 def _attach_by_subject(result, subjects: list[str | None]) -> None:
@@ -147,79 +290,38 @@ def run_evaluation(
     prompted_pairs = [(p, t) for p, t, _ in prompted]
     prompted_subjects = [s for _, _, s in prompted]
 
+    ctx = EvaluationContext(
+        image_dir=image_dir,
+        image_paths=image_paths,
+        prompted_pairs=prompted_pairs,
+        prompted_subjects=prompted_subjects,
+        subjects_per_image=subjects_per_image,
+        reference_dir=reference_dir or config.paths.get("reference_dir"),
+        config=config,
+    )
+
     results = {"image_count": len(image_paths), "image_dir": str(image_dir)}
 
     for metric_name in requested:
+        spec = _BY_NAME.get(metric_name)
+        if spec is None:
+            logger.warning(f"Unknown metric: {metric_name}")
+            continue
+
         logger.info(f"--- {metric_name} ---")
+
+        unmet = [r for r in spec.needs if not _REQUIREMENTS[r][0](ctx)]
+        if unmet:
+            logger.warning(f"{metric_name} skipped: {_REQUIREMENTS[unmet[0]][1]}")
+            results[metric_name] = None
+            continue
+
         try:
-            if metric_name == "fid":
-                ref_dir = reference_dir or config.paths.get("reference_dir")
-                if ref_dir and Path(ref_dir).exists() and list(Path(ref_dir).iterdir()):
-                    from src.evaluation.fid import compute_fid
-                    results["fid"] = compute_fid(image_dir, ref_dir)
-                else:
-                    logger.warning("FID skipped: no reference images available")
-                    results["fid"] = None
-
-            elif metric_name == "clip_score":
-                if prompted_pairs:
-                    from src.evaluation.clip_score import compute_clip_score
-                    imgs, texts = zip(*prompted_pairs)
-                    results["clip_score"] = compute_clip_score(list(imgs), list(texts))
-                else:
-                    logger.warning("CLIP Score skipped: no prompt-aligned images")
-                    results["clip_score"] = None
-
-            elif metric_name == "inception_score":
-                from src.evaluation.inception_score import compute_inception_score
-                results["inception_score"] = compute_inception_score(image_paths)
-
-            elif metric_name == "aesthetic_score":
-                from src.evaluation.aesthetic import compute_aesthetic_score
-                results["aesthetic_score"] = compute_aesthetic_score(image_paths)
-
-            elif metric_name == "image_reward":
-                if prompted_pairs:
-                    from src.evaluation.image_reward import compute_image_reward
-                    imgs, texts = zip(*prompted_pairs)
-                    results["image_reward"] = compute_image_reward(list(imgs), list(texts))
-                else:
-                    logger.warning("ImageReward skipped: no prompt-aligned images")
-                    results["image_reward"] = None
-
-            elif metric_name == "clip_identity":
-                if any(subjects_per_image):
-                    ref_dir = reference_dir or config.paths.get("reference_dir")
-                    from src.evaluation.clip_identity import compute_clip_identity
-                    results["clip_identity"] = compute_clip_identity(
-                        image_paths, ref_dir, subjects_per_image,
-                        clip_model=config.evaluation.get("clip_model", "ViT-L-14"),
-                        clip_pretrained=config.evaluation.get("clip_pretrained", "openai"),
-                    )
-                else:
-                    logger.warning("clip_identity skipped: no image has a subject_id")
-                    results["clip_identity"] = None
-
-            elif metric_name == "dino_identity":
-                if any(subjects_per_image):
-                    ref_dir = reference_dir or config.paths.get("reference_dir")
-                    from src.evaluation.dino_identity import compute_dino_identity
-                    results["dino_identity"] = compute_dino_identity(
-                        image_paths, ref_dir, subjects_per_image
-                    )
-                else:
-                    logger.warning("dino_identity skipped: no image has a subject_id")
-                    results["dino_identity"] = None
-
-            else:
-                logger.warning(f"Unknown metric: {metric_name}")
-
+            results[metric_name] = spec.run(ctx)
             _attach_by_subject(
-                results.get(metric_name),
-                prompted_subjects if metric_name in _PROMPT_FILTERED_METRICS
-                else subjects_per_image,
+                results[metric_name],
+                ctx.prompted_subjects if spec.prompt_filtered else ctx.subjects_per_image,
             )
-
         except Exception as e:
             logger.error(f"{metric_name} failed: {e}")
             results[metric_name] = {"error": str(e)}
@@ -229,10 +331,7 @@ def run_evaluation(
     return results
 
 
-_SUMMARY_ORDER = [
-    "fid", "clip_score", "inception_score", "aesthetic_score",
-    "image_reward", "clip_identity", "dino_identity",
-]
+_SUMMARY_ORDER = AVAILABLE_METRICS
 
 
 def print_summary(results: dict) -> None:

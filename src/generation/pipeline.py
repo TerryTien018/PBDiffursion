@@ -9,6 +9,7 @@ from omegaconf import DictConfig
 from tqdm import tqdm
 
 from src.generation.prompt_utils import DEFAULT_NEGATIVE_PROMPT
+from src.personalization.subject_prompt import compose_subject_prompt
 from src.utils.io import ensure_dir, save_image, save_metadata
 from src.utils.logging import setup_logger
 
@@ -117,6 +118,32 @@ class SDXLPipeline:
         )
         return result.images[0]
 
+    def _compose_subject_prompt(
+        self, prompt_text: str, subject_id: str | None
+    ) -> tuple[str, str | None, str | None]:
+        """Bind config + the loaded registry to the Subject Prompt module.
+
+        This is the adapter, not the rule: it resolves the inference-side ablation
+        knobs and hands them to `compose_subject_prompt`, which owns the composition
+        itself and is shared with TI training.
+        """
+        entry = self._personalization.get(subject_id) if subject_id else None
+        if entry is None:
+            return prompt_text, None, None
+
+        pcfg = self.config.get("personalization", None)
+        inference = pcfg.get("inference", {}) if pcfg else {}
+        use_attr = bool(pcfg and inference.get("use_attribute_prompt", True))
+        position = inference.get("attribute_prompt_position", "prefix") if pcfg else "prefix"
+
+        result = compose_subject_prompt(
+            prompt_text,
+            placeholder=entry["placeholder"],
+            attribute_prompt=entry["attribute_prompt"] if use_attr else "",
+            position=position,
+        )
+        return result.text, result.placeholder, result.attribute_prompt
+
     def generate_batch(
         self,
         prompts: list[dict],
@@ -131,35 +158,15 @@ class SDXLPipeline:
         total = len(prompts) * len(seeds)
         logger.info(f"Generating {total} images ({len(prompts)} prompts × {len(seeds)} seeds)")
 
-        pcfg = self.config.get("personalization", None)
-        use_attr = bool(pcfg and pcfg.get("inference", {}).get("use_attribute_prompt", True))
-        position = (pcfg.get("inference", {}).get("attribute_prompt_position", "prefix")
-                    if pcfg else "prefix")
-
         with tqdm(total=total, desc="Generating") as pbar:
             for prompt_entry in prompts:
                 prompt_text = prompt_entry["prompt"]
                 negative = prompt_entry.get("negative_prompt", "") or DEFAULT_NEGATIVE_PROMPT
                 subject_id = prompt_entry.get("subject_id")
 
-                composed = prompt_text
-                used_placeholder = None
-                used_attr = None
-                if subject_id and subject_id in self._personalization:
-                    p_entry = self._personalization[subject_id]
-                    used_placeholder = p_entry["placeholder"]
-                    used_attr = p_entry["attribute_prompt"] if use_attr else ""
-                    # Same "token, caption" apposition the token was trained with.
-                    subject_segment = (
-                        f"{used_placeholder}, {used_attr}" if used_attr else used_placeholder
-                    )
-                    if used_placeholder in prompt_text:
-                        # Explicit placement: substitute the segment where the token sits
-                        composed = prompt_text.replace(used_placeholder, subject_segment)
-                    elif position == "suffix":
-                        composed = ", ".join([prompt_text, subject_segment])
-                    else:
-                        composed = ", ".join([subject_segment, prompt_text])
+                composed, used_placeholder, used_attr = self._compose_subject_prompt(
+                    prompt_text, subject_id
+                )
 
                 for seed in seeds:
                     image = self.generate(composed, negative, seed=seed)

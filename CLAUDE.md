@@ -61,10 +61,21 @@ Every experiment run snapshots its fully-merged config to `results/<experiment_n
 
 Schedulers are selected by name via `SCHEDULER_MAP` and resolved dynamically through `importlib` — to add a new sampler, add an entry there rather than importing directly.
 
-### Evaluation
-`src/evaluation/evaluator.py:run_evaluation` runs only the metrics listed in `config.evaluation.metrics`, loading each metric's model **lazily inside the loop** and calling `torch.cuda.empty_cache()` afterwards. This sequential pattern is deliberate — loading FID + CLIP + Aesthetic + ImageReward simultaneously OOMs typical GPUs. Preserve it when adding metrics.
+### Subject prompt composition (PA-TI)
+`src/personalization/subject_prompt.py` is the **only** place the `<S*>, caption` subject segment is built. Both callers cross it: `TokenInverter._sample_prompt` (training) via `compose_training_prompt`, and `SDXLPipeline._compose_subject_prompt` (generation) via `compose_subject_prompt`. Never re-derive the join inline — the whole point is that train and inference cannot drift.
 
-Prompt-conditioned metrics (CLIP Score, ImageReward) auto-expand the prompt list when `len(images) % len(prompts) == 0` to cover multi-seed runs (one prompt → many seeds → many images). If counts don't match, the metric is **skipped with a warning**, not failed — keep that behavior for partial-result resilience.
+The separator is `", "` (apposition). Training closes the apposition with a trailing comma because a template continues after `{S}`; inference does not. That difference is the explicit `close_apposition` flag, and the resulting inline-recontextualization gap is pinned by `test_known_gap_inline_apposition_stays_open` — changing it changes generated output and breaks comparability with exp011/013/016/018.
+
+`tests/test_prompt_composition.py` and `tests/test_caption_rerank.py` are GPU-free and run directly (`python tests/<file>.py`, no pytest). Run them after touching composition or captioning.
+
+### Evaluation
+Metrics are declared in `src/evaluation/evaluator.py:REGISTRY`, one `MetricSpec` each: name, runner, `needs` (preconditions from `_REQUIREMENTS`), and `prompt_filtered`. **Adding a metric is one registry entry** — `AVAILABLE_METRICS` and `_SUMMARY_ORDER` both derive from it. Registry order is execution order and summary order.
+
+`run_evaluation` builds one `EvaluationContext`, then loops: check `needs`, run, attach the per-subject breakdown, `torch.cuda.empty_cache()`. Each runner imports its model **inside the call** — this sequential pattern is deliberate, since loading FID + CLIP + Aesthetic + ImageReward at once OOMs typical GPUs. Preserve it.
+
+CLIP-backed metrics must read their checkpoint from `EvaluationContext.clip_checkpoint()`, never hardcode it — hand-wiring is how `config.evaluation.clip_model` once reached `clip_identity` but not `clip_score`.
+
+Unmet `needs` **skip the metric with a warning** and a `None` result, never fail the run — keep that for partial-result resilience. Prompt-conditioned metrics (CLIP Score, ImageReward) auto-expand the prompt list when `len(images) % len(prompts) == 0` to cover multi-seed runs (one prompt → many seeds → many images).
 
 Each metric module lives in its own file under `src/evaluation/`. They share a return contract: either a `float`, or a dict with at minimum a `mean` key (and optionally `std`, `scores`, `model`). The summary printers in `evaluate.py` / `run_experiment.py` rely on that shape.
 

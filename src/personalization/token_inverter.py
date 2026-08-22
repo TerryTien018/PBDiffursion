@@ -23,6 +23,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms
 
+from src.personalization.subject_prompt import compose_training_prompt
 from src.utils.logging import setup_logger
 
 logger = setup_logger(__name__)
@@ -148,11 +149,19 @@ class TokenInverter:
         self._added = True
 
     def _sample_prompt(self, rng: random.Random, templates: list[str], p_attribute: float) -> str:
-        """Draw one training prompt; with p_attribute, ride the caption along with the token."""
-        subject = self.placeholder
-        if self.attribute_prompt and rng.random() < p_attribute:
-            subject = f"{self.placeholder}, {self.attribute_prompt},"
-        return rng.choice(templates).replace("{S}", subject).replace(",,", ",")
+        """Draw one training prompt; with p_attribute, ride the caption along with the token.
+
+        The p_attribute draw stays here so the trainer keeps sole ownership of the RNG
+        stream (short-circuit intact: no caption means no draw is consumed). Composition
+        itself belongs to the Subject Prompt module, shared with generation.
+        """
+        with_attribute = bool(self.attribute_prompt) and rng.random() < p_attribute
+        return compose_training_prompt(
+            rng.choice(templates),
+            placeholder=self.placeholder,
+            attribute_prompt=self.attribute_prompt,
+            with_attribute=with_attribute,
+        )
 
     def _register_row_hook(self, te, token_id: int, row: torch.nn.Parameter):
         """Route the placeholder's embedding lookups through the trainable fp32 row."""
