@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from statistics import mean, stdev
 
 import torch
 from omegaconf import DictConfig
@@ -94,6 +95,37 @@ def _align_prompts(
     return [None] * len(image_paths), [None] * len(image_paths)
 
 
+# Metrics scored over the prompt-filtered image subset rather than every image; their
+# `scores` align to `prompted_subjects`, not to the full `subjects_per_image`.
+_PROMPT_FILTERED_METRICS = ("clip_score", "image_reward")
+
+
+def _attach_by_subject(result, subjects: list[str | None]) -> None:
+    """Add a per-subject breakdown to a metric result, in place.
+
+    A multi-subject run only buys anything if an effect can be checked for consistency
+    across subjects — a pooled mean hides the case where one subject carries the gain.
+    Metrics without per-image `scores` (FID, Inception) are left untouched.
+    """
+    if not isinstance(result, dict) or not result.get("scores") or not any(subjects):
+        return
+    groups: dict[str, list[float]] = {}
+    for score, sid in zip(result["scores"], subjects):
+        if score is None or not sid:
+            continue
+        groups.setdefault(sid, []).append(float(score))
+    if not groups:
+        return
+    result["by_subject"] = {
+        sid: {
+            "mean": mean(vals),
+            "std": stdev(vals) if len(vals) > 1 else 0.0,
+            "n": len(vals),
+        }
+        for sid, vals in sorted(groups.items())
+    }
+
+
 def run_evaluation(
     image_dir: str | Path,
     config: DictConfig,
@@ -109,7 +141,11 @@ def run_evaluation(
     logger.info(f"Running metrics: {requested} on {len(image_paths)} images")
 
     prompt_texts, subjects_per_image = _align_prompts(image_paths, image_dir, prompts, config)
-    prompted_pairs = [(p, t) for p, t in zip(image_paths, prompt_texts) if t]
+    prompted = [
+        (p, t, s) for p, t, s in zip(image_paths, prompt_texts, subjects_per_image) if t
+    ]
+    prompted_pairs = [(p, t) for p, t, _ in prompted]
+    prompted_subjects = [s for _, _, s in prompted]
 
     results = {"image_count": len(image_paths), "image_dir": str(image_dir)}
 
@@ -178,6 +214,12 @@ def run_evaluation(
             else:
                 logger.warning(f"Unknown metric: {metric_name}")
 
+            _attach_by_subject(
+                results.get(metric_name),
+                prompted_subjects if metric_name in _PROMPT_FILTERED_METRICS
+                else subjects_per_image,
+            )
+
         except Exception as e:
             logger.error(f"{metric_name} failed: {e}")
             results[metric_name] = {"error": str(e)}
@@ -185,6 +227,54 @@ def run_evaluation(
         torch.cuda.empty_cache()
 
     return results
+
+
+_SUMMARY_ORDER = [
+    "fid", "clip_score", "inception_score", "aesthetic_score",
+    "image_reward", "clip_identity", "dino_identity",
+]
+
+
+def print_summary(results: dict) -> None:
+    """Print the evaluation summary. Shared by evaluate.py and run_experiment.py so the
+    two cannot drift apart as metric result shapes change."""
+    print("\n" + "=" * 60)
+    print("EVALUATION SUMMARY")
+    print("=" * 60)
+    print(f"Images evaluated: {results.get('image_count', 'N/A')}")
+
+    for key in _SUMMARY_ORDER:
+        value = results.get(key)
+        if value is None:
+            continue
+        if isinstance(value, (int, float)):
+            print(f"  {key}: {value:.4f}")
+            continue
+        if not isinstance(value, dict):
+            continue
+        if "error" in value:
+            print(f"  {key}: ERROR - {value['error']}")
+        elif value.get("mean") is not None:
+            std = value.get("std")
+            extra = f" ± {std:.4f}" if isinstance(std, (int, float)) else ""
+            print(f"  {key}: {value['mean']:.4f}{extra}")
+        else:
+            print(f"  {key}: n/a (no valid scores)")
+        for sid, agg in (value.get("by_subject") or {}).items():
+            print(f"      {sid:<16} {agg['mean']:.4f} ± {agg['std']:.4f}  (n={agg['n']})")
+
+    personalization = results.get("personalization") or {}
+    if personalization:
+        print("-" * 60)
+        total = sum(e.get("train_seconds") or 0.0 for e in personalization.values())
+        print(f"Fine-tune cost: {total:.1f}s total for {len(personalization)} subject(s)")
+        for sid, e in personalization.items():
+            secs, steps = e.get("train_seconds"), e.get("train_steps")
+            if secs is None:
+                continue
+            rate = f" ({secs / steps * 1000:.1f} ms/step)" if steps else ""
+            print(f"      {sid:<16} {secs:.1f}s / {steps} steps{rate}")
+    print("=" * 60)
 
 
 def save_results(results: dict, output_dir: str | Path, experiment_name: str = "default") -> Path:

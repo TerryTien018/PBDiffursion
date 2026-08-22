@@ -9,7 +9,7 @@ from src.utils.config import load_config, save_config
 from src.utils.logging import setup_logger
 from src.generation.pipeline import SDXLPipeline
 from src.generation.prompt_utils import load_prompts
-from src.evaluation.evaluator import run_evaluation, save_results
+from src.evaluation.evaluator import print_summary, run_evaluation, save_results
 
 logger = setup_logger("experiment")
 
@@ -21,6 +21,11 @@ def main():
     parser.add_argument("--skip-generate", action="store_true", help="Skip generation, evaluate existing images")
     parser.add_argument("--skip-evaluate", action="store_true", help="Skip evaluation, only generate")
     parser.add_argument("--num-images", type=int, default=None)
+    parser.add_argument(
+        "--reuse-personalization", type=str, default=None, metavar="RESULTS_DIR",
+        help="Load learned tokens from a previous run's results dir instead of retraining "
+             "(required for inference-side ablations, which must hold the token fixed)",
+    )
     parser.add_argument("overrides", nargs="*")
     args = parser.parse_args()
 
@@ -54,8 +59,12 @@ def main():
             pcfg = config.get("personalization", None)
             if pcfg and bool(pcfg.get("enabled", False)):
                 logger.info("--- Phase 0: Personalization ---")
-                from src.personalization.runner import run_phase0
-                personalization_registry = run_phase0(config, pipeline.pipe, results_dir)
+                if args.reuse_personalization:
+                    from src.personalization.runner import load_registry
+                    personalization_registry = load_registry(args.reuse_personalization, config)
+                else:
+                    from src.personalization.runner import run_phase0
+                    personalization_registry = run_phase0(config, pipeline.pipe, results_dir)
                 pipeline.load_personalization(personalization_registry)
 
             logger.info("--- Phase 1: Generation ---")
@@ -79,35 +88,21 @@ def main():
             prompts=prompts,
             reference_dir=config.paths.get("reference_dir"),
         )
+        if personalization_registry:
+            results["personalization"] = {
+                sid: {
+                    "train_seconds": e.get("train_seconds"),
+                    "train_steps": e.get("train_steps"),
+                    "attribute_prompt": e.get("attribute_prompt"),
+                }
+                for sid, e in personalization_registry.items()
+            }
         save_results(results, config.paths.results_dir, experiment_name)
-        _print_summary(results)
+        print_summary(results)
     else:
         logger.info("Skipping evaluation (--skip-evaluate)")
 
     logger.info(f"=== Experiment {experiment_name} complete ===")
-
-
-def _print_summary(results: dict):
-    print("\n" + "=" * 50)
-    print("EVALUATION SUMMARY")
-    print("=" * 50)
-    for key in ["fid", "clip_score", "inception_score", "aesthetic_score",
-                "image_reward", "clip_identity", "dino_identity"]:
-        value = results.get(key)
-        if value is None:
-            continue
-        if isinstance(value, dict):
-            if "error" in value:
-                print(f"  {key}: ERROR - {value['error']}")
-            elif value.get("mean") is not None:
-                std = value.get("std")
-                extra = f" ± {std:.4f}" if isinstance(std, (int, float)) else ""
-                print(f"  {key}: {value['mean']:.4f}{extra}")
-            else:
-                print(f"  {key}: n/a (no valid scores)")
-        elif isinstance(value, (int, float)):
-            print(f"  {key}: {value:.4f}")
-    print("=" * 50)
 
 
 if __name__ == "__main__":

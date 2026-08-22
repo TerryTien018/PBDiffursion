@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.utils.config import load_config
 from src.utils.logging import setup_logger
-from src.evaluation.evaluator import run_evaluation, save_results
+from src.evaluation.evaluator import print_summary, run_evaluation, save_results
 from src.generation.prompt_utils import load_prompts
 
 logger = setup_logger("evaluate")
@@ -40,32 +40,7 @@ def main():
     output_path = save_results(results, config.paths.results_dir, experiment_name)
     logger.info(f"Evaluation complete. Results: {output_path}")
 
-    _print_summary(results)
-
-
-def _print_summary(results: dict):
-    print("\n" + "=" * 50)
-    print("EVALUATION SUMMARY")
-    print("=" * 50)
-    print(f"Images evaluated: {results.get('image_count', 'N/A')}")
-
-    for key in ["fid", "clip_score", "inception_score", "aesthetic_score",
-                "image_reward", "clip_identity", "dino_identity"]:
-        value = results.get(key)
-        if value is None:
-            continue
-        if isinstance(value, dict):
-            if "error" in value:
-                print(f"  {key}: ERROR - {value['error']}")
-            elif value.get("mean") is not None:
-                std = value.get("std")
-                extra = f" ± {std:.4f}" if isinstance(std, (int, float)) else ""
-                print(f"  {key}: {value['mean']:.4f}{extra}")
-            else:
-                print(f"  {key}: n/a (no valid scores)")
-        elif isinstance(value, (int, float)):
-            print(f"  {key}: {value:.4f}")
-    print("=" * 50)
+    print_summary(results)
 
 
 if __name__ == "__main__":

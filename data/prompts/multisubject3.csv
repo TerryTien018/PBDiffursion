@@ -1,0 +1,13 @@
+id,prompt,negative_prompt,category,subject_id
+dog5_recon,a photo of <dog5>,"lowres, blurry, deformed, extra limbs",reconstruction,dog5
+dog5_snow,<dog5> playing in the snow,"lowres, blurry, deformed, extra limbs",recontextualization,dog5
+dog5_hat,<dog5> wearing a tiny red hat,"lowres, blurry, deformed, extra limbs",accessorization,dog5
+dog5_beach,<dog5> on a sandy beach at sunset,"lowres, blurry, deformed, extra limbs",recontextualization,dog5
+cat2_recon,a photo of <cat2>,"lowres, blurry, deformed, extra limbs",reconstruction,cat2
+cat2_snow,<cat2> playing in the snow,"lowres, blurry, deformed, extra limbs",recontextualization,cat2
+cat2_hat,<cat2> wearing a tiny red hat,"lowres, blurry, deformed, extra limbs",accessorization,cat2
+cat2_beach,<cat2> on a sandy beach at sunset,"lowres, blurry, deformed, extra limbs",recontextualization,cat2
+duck_toy_recon,a photo of <duck_toy>,"lowres, blurry, deformed, extra limbs",reconstruction,duck_toy
+duck_toy_snow,<duck_toy> in the snow,"lowres, blurry, deformed, extra limbs",recontextualization,duck_toy
+duck_toy_hat,<duck_toy> wearing a tiny red hat,"lowres, blurry, deformed, extra limbs",accessorization,duck_toy
+duck_toy_beach,<duck_toy> on a sandy beach at sunset,"lowres, blurry, deformed, extra limbs",recontextualization,duck_toy

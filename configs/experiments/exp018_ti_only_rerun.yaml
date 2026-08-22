@@ -1,0 +1,43 @@
+# Re-run of the TI-only ablation (originally exp013_ti_only, DINO 0.7398) on top of
+# 59a9970's seeded VAE sample. The original ran with the unseeded latent_dist.sample(),
+# so its token — and the 0.7398 — carried an unmeasured noise draw; it is not quotable.
+#
+# Settings are byte-for-byte exp013_ti_only's snapshot (results/exp013_ti_only/config.yaml).
+# "TI-only" is a *training*-side ablation: p_attribute=0 keeps the VLM caption out of the
+# inversion prompt bank, while inference still prefixes it (use_attribute_prompt: true),
+# matching every p0/p05 arm in exp014-exp017.
+#
+# Run once per inversion seed to get a spread rather than a single draw:
+#   --experiment-name exp018_ti_only_s42 personalization.inversion.seed=42
+#   ... s43 / s44 likewise
+#
+# Scale: floor 0.330 (exp012 class baseline) / gate 0.55 / ceiling 0.871 (leave-one-out).
+paths:
+  prompts_file: data/prompts/dog5.csv
+
+generation:
+  seeds: [42, 123]
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5]
+  class_words:
+    dog5: dog
+  vlm:
+    rerank:
+      enabled: true
+  inversion:
+    num_steps: 1500
+    seed: 42
+    prompt_bank:
+      p_attribute: 0
+  inference:
+    use_attribute_prompt: true
+
+evaluation:
+  metrics:
+    - clip_score
+    - aesthetic_score
+    - clip_identity
+    - dino_identity

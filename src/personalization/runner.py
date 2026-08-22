@@ -25,6 +25,49 @@ from src.utils.logging import setup_logger
 logger = setup_logger(__name__)
 
 
+def load_registry(source_results_dir: str | Path, config: DictConfig) -> dict[str, dict]:
+    """Rebuild a Phase-0 registry from a previous run's artifacts, skipping training.
+
+    Inference-side ablations (`use_attribute_prompt`) must hold the token fixed: retraining
+    per arm would vary the token itself, and at p_attribute>0 the token is not reproducible
+    run-to-run (te1 cos ~0.63), so the arms would differ by token draw rather than by the
+    variable under test.
+    """
+    src = Path(source_results_dir)
+    root = src / "personalization" if (src / "personalization").is_dir() else src
+    if not root.is_dir():
+        raise FileNotFoundError(f"No personalization artifacts under {src}")
+
+    pcfg = config.personalization
+    subjects = list(pcfg.subjects) or sorted(d.name for d in root.iterdir() if d.is_dir())
+
+    registry: dict[str, dict] = {}
+    for sid in subjects:
+        sub = root / sid
+        token_path = sub / "token.pt"
+        if not token_path.exists():
+            raise FileNotFoundError(f"Missing token for subject '{sid}': {token_path}")
+        state = load_token(token_path)
+        attr_file = sub / "attribute_prompt.txt"
+        entry = {
+            "attribute_prompt": attr_file.read_text(encoding="utf-8").strip()
+            if attr_file.exists() else "",
+            "token_path": str(token_path),
+            "placeholder": state["token"],
+            "class_word": class_word_for(sid, config),
+        }
+        # Carry the original training cost forward so reused runs still report it.
+        log_file = sub / "training_log.json"
+        if log_file.exists():
+            log = json.loads(log_file.read_text(encoding="utf-8"))
+            entry["train_seconds"] = log.get("wall_seconds")
+            entry["train_steps"] = len(log.get("steps") or []) or None
+        registry[sid] = entry
+        logger.info(f"[Phase 0] Reusing token for '{sid}' from {token_path}")
+
+    return registry
+
+
 def run_phase0(
     config: DictConfig,
     sdxl_pipe,  # loaded diffusers.StableDiffusionXLPipeline
@@ -131,6 +174,10 @@ def run_phase0(
             "token_path": str(token_path),
             "placeholder": inverter.placeholder,
             "class_word": class_word_for(sid, config),
+            # Fine-tuning cost is a headline result, not just a log line: the method is
+            # judged on identity *per unit of training time*.
+            "train_seconds": log.get("wall_seconds"),
+            "train_steps": int(pcfg.inversion.num_steps),
         }
 
     # Verify each saved token round-trips.

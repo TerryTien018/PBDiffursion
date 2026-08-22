@@ -1,5 +1,0 @@
-id,prompt,negative_prompt,category,subject_id
-p001,riding a skateboard through Shibuya at sunset,,scene,shiba_001
-p002,sitting on a moss-covered rock in a misty forest,,scene,shiba_001
-p003,a watercolour painting of <shiba_001>,,style,shiba_001
-p004,a serene Japanese garden in autumn,,baseline,

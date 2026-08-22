@@ -1,0 +1,35 @@
+# Measurement baseline at the enlarged eval scale: 3 subjects x 4 prompts x 3 seeds
+# = 36 images, vs the 8 every earlier experiment was judged on. Method is unchanged
+# from exp013/exp015 (PA-TI + CLIP re-rank, p_attribute 0.5, 1500 steps) — this run
+# exists to re-measure the current baseline and its cross-subject spread, so later
+# optimizations have a noise floor worth comparing against.
+#
+# Subjects span the two regimes that behave differently under TI: deformable animals
+# (dog5 — continuity with exp011/013/015, cat2) and a rigid object (duck_toy).
+# Scale for dog5: floor 0.330 (exp012) / gate 0.55 / current 0.691 / ceiling 0.871.
+paths:
+  prompts_file: data/prompts/multisubject3.csv
+
+generation:
+  seeds: [42, 123, 7]
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5, cat2, duck_toy]
+  class_words:
+    dog5: dog
+    cat2: cat
+    duck_toy: duck toy
+  vlm:
+    rerank:
+      enabled: true
+  inversion:
+    num_steps: 1500
+
+evaluation:
+  metrics:
+    - clip_score
+    - aesthetic_score
+    - clip_identity
+    - dino_identity
