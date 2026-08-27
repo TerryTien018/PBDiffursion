@@ -26,13 +26,21 @@ The generate / evaluate / full-pipeline invocations and their flags are in READM
 
 ```bash
 # Cross-attention diagnosis (regenerates a prior run's images, instrumented)
-python scripts/analyze_attention.py --config configs/experiments/exp019_attention_dog5.yaml \
-    --reuse-personalization results/exp016_multisubject_baseline --num-images 4
+python scripts/analyze_attention.py --config configs/experiments/exp020_attention_multisubject.yaml \
+    --reuse-personalization results/exp016_multisubject_baseline
 #   --no-capture      same run without capture processors, for the bit-identical check
 #   --prompt-id ID    analyse a single prompt
 ```
 
 Config values are overridden via OmegaConf dotlist as positional args — they must come **after** the `--flags`.
+
+### Prompt scope
+`prompt_utils.py:select_prompts` is the **only** place a run's prompt scope is decided; all three scripts go through it. Two rules that are not the obvious ones:
+
+- On a subject-tagged prompt file (one with a `subject_id` column), `personalization.subjects` filters the **rows**, not just which tokens get loaded. So `subjects: [dog5]` against `multisubject3.csv` selects dog5's four rows on its own — that is where exp019's scope now comes from.
+- `--num-images N` is **N prompts per subject**, not a head() over the file. A head() silently deleted whole subjects from a multisubject run: `subjects=[dog5, cat2, duck_toy]` with `--num-images 4` used to load three tokens and analyse only dog5, with no error and a normal-looking report. An untagged file (`baseline.csv`) ignores `subjects` and takes `--num-images` as a plain head(), unchanged.
+
+A subject named in the config with no rows in the prompt file raises rather than yielding a silently empty arm. `tests/test_prompt_selection.py` pins all of this.
 
 There is no test suite, linter, or formatter wired up. The GPU-free tests under `tests/` run directly (`python tests/<file>.py`, no pytest); everything else is validated by running the scripts end-to-end.
 

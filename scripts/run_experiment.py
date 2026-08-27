@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.utils.config import load_config, save_config
 from src.utils.logging import setup_logger
 from src.generation.pipeline import SDXLPipeline
-from src.generation.prompt_utils import load_prompts
+from src.generation.prompt_utils import describe_prompts, load_prompts, select_prompts
 from src.evaluation.evaluator import print_summary, run_evaluation, save_results
 
 logger = setup_logger("experiment")
@@ -20,7 +20,11 @@ def main():
     parser.add_argument("--experiment-name", type=str, default=None)
     parser.add_argument("--skip-generate", action="store_true", help="Skip generation, evaluate existing images")
     parser.add_argument("--skip-evaluate", action="store_true", help="Skip evaluation, only generate")
-    parser.add_argument("--num-images", type=int, default=None)
+    parser.add_argument(
+        "--num-images", type=int, default=None,
+        help="Limit prompts PER SUBJECT on a subject-tagged prompt file (a plain head() "
+             "would drop whole subjects without saying so); a head() otherwise",
+    )
     parser.add_argument(
         "--reuse-personalization", type=str, default=None, metavar="RESULTS_DIR",
         help="Load learned tokens from a previous run's results dir instead of retraining "
@@ -37,14 +41,21 @@ def main():
         logger.error("No prompts_file in config")
         sys.exit(1)
 
-    prompts = load_prompts(prompts_file)
-    if args.num_images:
-        prompts = prompts[: args.num_images]
+    try:
+        prompts = select_prompts(
+            load_prompts(prompts_file),
+            subjects=list(config.personalization.subjects),
+            limit=args.num_images,
+        )
+    except ValueError as exc:
+        logger.error(str(exc))
+        sys.exit(1)
 
     output_dir = Path(config.paths.output_dir) / experiment_name
     results_dir = Path(config.paths.results_dir) / experiment_name
 
     logger.info(f"=== Experiment: {experiment_name} ===")
+    logger.info(f"Prompts: {describe_prompts(prompts)}")
 
     # Save experiment config for reproducibility
     results_dir.mkdir(parents=True, exist_ok=True)

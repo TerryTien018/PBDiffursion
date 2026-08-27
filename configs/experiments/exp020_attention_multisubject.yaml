@@ -17,11 +17,12 @@
 # Seeds match exp016 exactly. Three seeds per prompt is the minimum that yields a
 # within-prompt spread, which is the only noise floor available here (no control arm).
 #
-# Run with (NO --num-images: the default takes all 12 prompts; --num-images 4 would
-# silently cut this back to dog5 only, since prompt selection is by CSV row, not by
-# personalization.subjects):
+# Run with:
 #   python scripts/analyze_attention.py --config configs/experiments/exp020_attention_multisubject.yaml \
 #       --reuse-personalization results/exp016_multisubject_baseline
+#
+# `subjects` below selects the rows as well as the tokens, so this takes all 12 prompts.
+# --num-images N is N prompts per subject, so a smoke run keeps all three arms.
 paths:
   prompts_file: data/prompts/multisubject3.csv
 

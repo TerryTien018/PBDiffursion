@@ -7,14 +7,19 @@
 # prompts_file is multisubject3.csv, NOT dog5.csv: the analysis cross-checks its own
 # DINO scores against exp016's per-image scores, which requires the prompt text to be
 # identical. dog5.csv's beach row says "sitting on a sandy beach", multisubject3.csv
-# says "on a sandy beach" — different text, no cross-check. The first 4 rows are dog5.
+# says "on a sandy beach" — different text, no cross-check. `subjects` picks dog5's rows
+# back out of it.
 #
 # Seeds match exp016 exactly. Three seeds per prompt is the minimum that yields a
 # within-prompt spread, which is the only noise floor available here (no control arm).
 #
 # Run with:
 #   python scripts/analyze_attention.py --config configs/experiments/exp019_attention_dog5.yaml \
-#       --reuse-personalization results/exp016_multisubject_baseline --num-images 4
+#       --reuse-personalization results/exp016_multisubject_baseline
+#
+# The original run passed --num-images 4 to cut multisubject3.csv down to dog5.
+# `subjects: [dog5]` now does that on its own (see CLAUDE.md, Prompt scope); the flag
+# is redundant but still selects the same four rows.
 paths:
   prompts_file: data/prompts/multisubject3.csv
 

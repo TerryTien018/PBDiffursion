@@ -5,8 +5,11 @@ the denoising pass to record where each prompt segment's attention went. See
 docs/../plan for the full rationale; the short version is that DINO/CLIP scores can
 only say the result got worse, not which part of the conditioning stopped working.
 
-    python scripts/analyze_attention.py --config configs/experiments/exp019_attention_dog5.yaml \
-        --reuse-personalization results/exp016_multisubject_baseline --num-images 4
+    python scripts/analyze_attention.py --config configs/experiments/exp020_attention_multisubject.yaml \
+        --reuse-personalization results/exp016_multisubject_baseline
+
+The config's `personalization.subjects` selects which prompt rows are analysed, not
+just which tokens are loaded; `--num-images` then caps prompts per subject.
 """
 from __future__ import annotations
 
@@ -26,7 +29,12 @@ from src.analysis.attention_metrics import HEADLINE, compute_metrics, span_map, 
 from src.analysis.attention_store import AttentionStore, capture_cross_attention
 from src.analysis.prompt_spans import build_token_spans
 from src.generation.pipeline import SDXLPipeline
-from src.generation.prompt_utils import DEFAULT_NEGATIVE_PROMPT, load_prompts
+from src.generation.prompt_utils import (
+    DEFAULT_NEGATIVE_PROMPT,
+    describe_prompts,
+    load_prompts,
+    select_prompts,
+)
 from src.personalization.subject_prompt import segment_spans
 from src.utils.config import load_config, save_config
 from src.utils.io import collect_images, ensure_dir, load_metadata, save_image, save_metadata
@@ -285,7 +293,11 @@ def main():
              "being explained, so the attention would not map back to that run's scores.",
     )
     parser.add_argument("--experiment-name", default=None)
-    parser.add_argument("--num-images", type=int, default=None, help="Limit number of prompts")
+    parser.add_argument(
+        "--num-images", type=int, default=None,
+        help="Limit prompts PER SUBJECT (not a head() over the file, which would drop "
+             "whole subjects from a multisubject prompt file without saying so)",
+    )
     parser.add_argument("--prompt-id", default=None, help="Analyse only this prompt id")
     parser.add_argument(
         "--no-capture", action="store_true",
@@ -299,11 +311,16 @@ def main():
     experiment_name = args.experiment_name or Path(args.config).stem
     acfg = config.analysis.attention
 
-    prompts = load_prompts(config.paths.prompts_file)
-    if args.num_images:
-        prompts = prompts[: args.num_images]
-    if args.prompt_id:
-        prompts = [p for p in prompts if p["id"] == args.prompt_id]
+    try:
+        prompts = select_prompts(
+            load_prompts(config.paths.prompts_file),
+            subjects=list(config.personalization.subjects),
+            limit=args.num_images,
+            prompt_id=args.prompt_id,
+        )
+    except ValueError as exc:
+        logger.error(str(exc))
+        sys.exit(1)
     if not prompts:
         logger.error("No prompts selected")
         sys.exit(1)
@@ -313,7 +330,9 @@ def main():
     save_config(config, results_dir / "config.yaml")
 
     logger.info(f"=== Attention analysis: {experiment_name} ===")
-    logger.info(f"{len(prompts)} prompt(s) x {len(seeds)} seed(s), capture={not args.no_capture}")
+    logger.info(
+        f"{describe_prompts(prompts)} x {len(seeds)} seed(s), capture={not args.no_capture}"
+    )
 
     pipeline = SDXLPipeline(config)
     pipeline.load()
