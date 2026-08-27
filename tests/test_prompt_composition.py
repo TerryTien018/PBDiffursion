@@ -106,7 +106,7 @@ def test_train_and_inference_share_one_separator():
     }
     assert all(SEGMENT in p for p in trained), "trainer lost the apposition"
 
-    composed, _, _ = _pipe()._compose_subject_prompt("a photo of <dog5>", "dog5")
+    composed, _, _ = _pipe().compose_subject_text("a photo of <dog5>", "dog5")
     assert SEGMENT in composed, f"inference lost the apposition: {composed!r}"
 
 
@@ -143,7 +143,7 @@ def test_caption_included_when_placeholder_in_prompt():
     """The core PA-TI bug: when the prompt already contains <S*>, the attribute
     prompt MUST still be injected so inference matches the training context."""
     p = _pipe()
-    composed, placeholder, attr = p._compose_subject_prompt("a photo of <dog5>", "dog5")
+    composed, placeholder, attr = p.compose_subject_text("a photo of <dog5>", "dog5")
     assert CAPTION in composed, f"caption missing from composed prompt: {composed!r}"
     assert SEGMENT in composed, f"token/caption context broken: {composed!r}"
     assert placeholder == PLACEHOLDER
@@ -152,7 +152,7 @@ def test_caption_included_when_placeholder_in_prompt():
 
 def test_recontextualization_prompt_keeps_scene_and_caption():
     p = _pipe()
-    composed, _, _ = p._compose_subject_prompt("<dog5> playing in the snow", "dog5")
+    composed, _, _ = p.compose_subject_text("<dog5> playing in the snow", "dog5")
     assert SEGMENT in composed, f"token/caption context broken: {composed!r}"
     assert "playing in the snow" in composed, f"scene dropped: {composed!r}"
 
@@ -169,14 +169,14 @@ def test_known_gap_inline_apposition_stays_open():
     If this test fails, the behaviour changed: that is a research decision, not a
     refactor, and prior results are no longer directly comparable.
     """
-    composed, _, _ = _pipe()._compose_subject_prompt("<dog5> playing in the snow", "dog5")
+    composed, _, _ = _pipe().compose_subject_text("<dog5> playing in the snow", "dog5")
     assert composed == f"{SEGMENT} playing in the snow", composed
     assert f"{CAPTION} playing" in composed, "apposition unexpectedly closed"
 
 
 def test_caption_disabled_keeps_bare_token():
     p = _pipe(use_attribute_prompt=False)
-    composed, _, attr = p._compose_subject_prompt("a photo of <dog5>", "dog5")
+    composed, _, attr = p.compose_subject_text("a photo of <dog5>", "dog5")
     assert composed == "a photo of <dog5>", f"unexpected composed: {composed!r}"
     assert CAPTION not in composed
     assert attr in ("", None)
@@ -184,14 +184,14 @@ def test_caption_disabled_keeps_bare_token():
 
 def test_no_personalization_leaves_prompt_unchanged():
     p = _pipe()
-    composed, placeholder, attr = p._compose_subject_prompt("a photo of a cat", "unknown_subject")
+    composed, placeholder, attr = p.compose_subject_text("a photo of a cat", "unknown_subject")
     assert composed == "a photo of a cat"
     assert placeholder is None
     assert attr is None
 
 
 def test_no_subject_id_leaves_prompt_unchanged():
-    composed, placeholder, attr = _pipe()._compose_subject_prompt("a photo of a cat", None)
+    composed, placeholder, attr = _pipe().compose_subject_text("a photo of a cat", None)
     assert composed == "a photo of a cat"
     assert placeholder is None and attr is None
 
@@ -199,13 +199,13 @@ def test_no_subject_id_leaves_prompt_unchanged():
 def test_placeholder_absent_prefixes_subject_segment():
     """If the author did not place <S*>, the subject segment is prepended."""
     p = _pipe(position="prefix")
-    composed, _, _ = p._compose_subject_prompt("a dog on a beach", "dog5")
+    composed, _, _ = p.compose_subject_text("a dog on a beach", "dog5")
     assert composed == f"{SEGMENT}, a dog on a beach", composed
 
 
 def test_placeholder_absent_suffix_appends_subject_segment():
     p = _pipe(position="suffix")
-    composed, _, _ = p._compose_subject_prompt("a dog on a beach", "dog5")
+    composed, _, _ = p.compose_subject_text("a dog on a beach", "dog5")
     assert composed == f"a dog on a beach, {SEGMENT}", composed
 
 

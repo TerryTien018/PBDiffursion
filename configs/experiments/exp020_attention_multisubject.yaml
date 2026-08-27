@@ -1,0 +1,49 @@
+# Cross-attention diagnosis extended from dog5 (exp019) to all three exp016 subjects.
+# exp019 measured only the subject that collapses; that gives the mechanism but no
+# contrast, so "the token is a global bias, the caption does the localisation" rests
+# on a single subject. cat2 is the control the claim needs: in exp016 it barely drops
+# under recontextualization (dog5 recon 0.80 -> beach 0.41, cat2 nearly flat), so if
+# the caption is what localises, cat2's spans should look different from dog5's on
+# exactly the beach/snow prompts. duck_toy is the third point, and the one whose
+# caption is longest.
+#
+# Same token, same seeds, same generation settings as exp016 — this is still a
+# re-generation of that run, not a method change. Only the prompt coverage widens.
+#
+# prompts_file is multisubject3.csv, NOT dog5.csv: the analysis cross-checks its own
+# DINO scores against exp016's per-image scores, which requires the prompt text to be
+# identical. Rows are 4 per subject, in the order dog5, cat2, duck_toy.
+#
+# Seeds match exp016 exactly. Three seeds per prompt is the minimum that yields a
+# within-prompt spread, which is the only noise floor available here (no control arm).
+#
+# Run with (NO --num-images: the default takes all 12 prompts; --num-images 4 would
+# silently cut this back to dog5 only, since prompt selection is by CSV row, not by
+# personalization.subjects):
+#   python scripts/analyze_attention.py --config configs/experiments/exp020_attention_multisubject.yaml \
+#       --reuse-personalization results/exp016_multisubject_baseline
+paths:
+  prompts_file: data/prompts/multisubject3.csv
+
+generation:
+  seeds: [42, 123, 7]
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5, cat2, duck_toy]
+  # Spelled out rather than left to the id-minus-trailing-digits fallback, so the
+  # snapshot records the same words exp016 used.
+  class_words:
+    dog5: dog
+    cat2: cat
+    duck_toy: duck toy
+  vlm:
+    rerank:
+      enabled: true
+  inversion:
+    num_steps: 1500
+
+evaluation:
+  metrics:
+    - dino_identity

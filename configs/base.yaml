@@ -21,6 +21,17 @@ evaluation:
   clip_model: ViT-L-14
   clip_pretrained: openai
 
+analysis:
+  # Cross-attention capture (scripts/analyze_attention.py). `places` are UNet
+  # attn_processor key prefixes; at 1024x1024 these three are the 32x32 blocks,
+  # SDXL's semantic level. Adding the 64x64 blocks costs 30-50% more time.
+  attention:
+    resolution: 32
+    places: [down_blocks.2, mid_block, up_blocks.0]
+    store_raw: true        # keep the (steps, queries, keys) tensor; only a GPU rerun can recreate it
+    top_tokens: 12
+    overlay_alpha: 0.55
+
 paths:
   output_dir: data/generated
   reference_dir: data/reference

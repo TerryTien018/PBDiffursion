@@ -1,0 +1,38 @@
+# Cross-attention diagnosis of the recontextualization collapse measured in exp016
+# (dog5 reconstruction DINO 0.80 -> beach 0.41, while cat2 barely moves). This run
+# does not introduce a method change: it re-generates exp016's dog5 images with the
+# SAME token and instruments the denoising pass, to see which part of the prompt the
+# UNet actually attends to.
+#
+# prompts_file is multisubject3.csv, NOT dog5.csv: the analysis cross-checks its own
+# DINO scores against exp016's per-image scores, which requires the prompt text to be
+# identical. dog5.csv's beach row says "sitting on a sandy beach", multisubject3.csv
+# says "on a sandy beach" — different text, no cross-check. The first 4 rows are dog5.
+#
+# Seeds match exp016 exactly. Three seeds per prompt is the minimum that yields a
+# within-prompt spread, which is the only noise floor available here (no control arm).
+#
+# Run with:
+#   python scripts/analyze_attention.py --config configs/experiments/exp019_attention_dog5.yaml \
+#       --reuse-personalization results/exp016_multisubject_baseline --num-images 4
+paths:
+  prompts_file: data/prompts/multisubject3.csv
+
+generation:
+  seeds: [42, 123, 7]
+
+personalization:
+  enabled: true
+  reference_dir: data/reference
+  subjects: [dog5]
+  class_words:
+    dog5: dog
+  vlm:
+    rerank:
+      enabled: true
+  inversion:
+    num_steps: 1500
+
+evaluation:
+  metrics:
+    - dino_identity

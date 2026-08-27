@@ -39,6 +39,82 @@ class ComposedPrompt:
     attribute_prompt: str | None
 
 
+@dataclass(frozen=True)
+class Span:
+    """A labelled character range of a composed prompt.
+
+    `label` is one of "subject_token", "attribute", "scene", "sep". Spans tile the
+    composed text exactly — every character belongs to one — so a cross-attention
+    accounting over them is complete and can be checked against a total of 1.
+    """
+
+    label: str
+    start: int
+    end: int
+
+
+def _placed_parts(
+    text: str,
+    *,
+    placeholder: str,
+    attribute_prompt: str | None,
+    position: str = "prefix",
+) -> list[tuple[str, str]]:
+    """Ordered (label, chunk) pairs whose concatenation IS the composed prompt.
+
+    Composition and span labelling are two projections of this one list, so the
+    text and the labels cannot disagree about where the subject segment starts.
+    The placement policy documented on `compose_subject_prompt` lives here.
+    """
+    segment: list[tuple[str, str]] = [("subject_token", placeholder)]
+    if attribute_prompt:
+        segment += [("sep", SEPARATOR), ("attribute", attribute_prompt)]
+
+    if placeholder in text:
+        parts: list[tuple[str, str]] = []
+        pieces = text.split(placeholder)
+        for i, piece in enumerate(pieces):
+            if piece:
+                parts.append(("scene", piece))
+            if i < len(pieces) - 1:
+                parts += segment
+        return parts
+
+    if position == "suffix":
+        return [("scene", text), ("sep", SEPARATOR), *segment]
+    return [*segment, ("sep", SEPARATOR), ("scene", text)]
+
+
+def segment_spans(
+    text: str,
+    *,
+    placeholder: str | None,
+    attribute_prompt: str | None,
+    position: str = "prefix",
+) -> tuple[str, tuple[Span, ...]]:
+    """Compose a prompt AND report which characters came from which segment.
+
+    Returns `(composed_text, spans)`. Callers that already composed the prompt
+    should assert the returned text matches theirs — that assertion is what makes
+    an attention-to-prompt mapping trustworthy, since a silently misaligned span
+    produces plausible-looking numbers attributed to the wrong tokens.
+    """
+    if not placeholder:
+        return text, ((Span("scene", 0, len(text)),) if text else ())
+
+    parts = _placed_parts(
+        text,
+        placeholder=placeholder,
+        attribute_prompt=attribute_prompt,
+        position=position,
+    )
+    spans, cursor = [], 0
+    for label, chunk in parts:
+        spans.append(Span(label, cursor, cursor + len(chunk)))
+        cursor += len(chunk)
+    return "".join(chunk for _, chunk in parts), tuple(spans)
+
+
 def subject_segment(
     placeholder: str,
     attribute_prompt: str | None,
@@ -92,19 +168,19 @@ def compose_subject_prompt(
       - placeholder already present in `text` -> the author chose where the subject
         goes; the segment is substituted in place.
       - otherwise -> segment is prepended, or appended when `position="suffix"`.
+
+    The policy is implemented once, in `_placed_parts`, and this function is its
+    text-only projection; `segment_spans` is its labelled-range projection.
     """
     if not placeholder:
         return ComposedPrompt(text, None, None)
 
-    segment = subject_segment(placeholder, attribute_prompt, close_apposition=False)
-
-    if placeholder in text:
-        composed = text.replace(placeholder, segment)
-    elif position == "suffix":
-        composed = SEPARATOR.join([text, segment])
-    else:
-        composed = SEPARATOR.join([segment, text])
-
+    composed, _ = segment_spans(
+        text,
+        placeholder=placeholder,
+        attribute_prompt=attribute_prompt,
+        position=position,
+    )
     return ComposedPrompt(composed, placeholder, attribute_prompt)
 
 
@@ -123,5 +199,16 @@ if __name__ == "__main__":
     assert compose_subject_prompt(
         "a photo of <dog5>", placeholder=ph, attribute_prompt=attr,
     ).text == "a photo of <dog5>, a small brown dog"
+
+    # Spans must tile the composed text exactly, and must agree with the text
+    # composition — they are the same computation viewed two ways.
+    composed, spans = segment_spans(
+        "<dog5> playing in the snow", placeholder=ph, attribute_prompt=attr
+    )
+    assert composed == "<dog5>, a small brown dog playing in the snow", composed
+    assert "".join(composed[s.start:s.end] for s in spans) == composed
+    assert [s.label for s in spans] == ["subject_token", "sep", "attribute", "scene"]
+    assert composed[spans[0].start:spans[0].end] == ph
+    assert composed[spans[2].start:spans[2].end] == attr
 
     print("subject_prompt smoke OK")

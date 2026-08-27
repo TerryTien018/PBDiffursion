@@ -115,10 +115,32 @@ class SDXLPipeline:
             num_inference_steps=kwargs.get("num_inference_steps", gen_cfg.num_inference_steps),
             guidance_scale=kwargs.get("guidance_scale", gen_cfg.guidance_scale),
             generator=generator,
+            # Analysis hook: the attention capture advances its step counter here rather
+            # than inferring step boundaries from UNet call counts. None is the default
+            # diffusers already uses, so normal generation is untouched.
+            callback_on_step_end=kwargs.get("callback_on_step_end"),
         )
         return result.images[0]
 
-    def _compose_subject_prompt(
+    def inference_binding(self, subject_id: str | None) -> tuple[str | None, str | None, str]:
+        """Resolve config + registry to (placeholder, attribute_prompt, position).
+
+        The one place the inference-side ablation knobs are read. Anything that needs
+        to reproduce a composed prompt — generation, or the attention analysis that
+        must label which characters came from which segment — goes through here, so
+        an ablation flag cannot reach one caller and miss another.
+        """
+        entry = self._personalization.get(subject_id) if subject_id else None
+        if entry is None:
+            return None, None, "prefix"
+
+        pcfg = self.config.get("personalization", None)
+        inference = pcfg.get("inference", {}) if pcfg else {}
+        use_attr = bool(pcfg and inference.get("use_attribute_prompt", True))
+        position = inference.get("attribute_prompt_position", "prefix") if pcfg else "prefix"
+        return entry["placeholder"], (entry["attribute_prompt"] if use_attr else ""), position
+
+    def compose_subject_text(
         self, prompt_text: str, subject_id: str | None
     ) -> tuple[str, str | None, str | None]:
         """Bind config + the loaded registry to the Subject Prompt module.
@@ -127,19 +149,14 @@ class SDXLPipeline:
         knobs and hands them to `compose_subject_prompt`, which owns the composition
         itself and is shared with TI training.
         """
-        entry = self._personalization.get(subject_id) if subject_id else None
-        if entry is None:
+        placeholder, attribute_prompt, position = self.inference_binding(subject_id)
+        if placeholder is None:
             return prompt_text, None, None
-
-        pcfg = self.config.get("personalization", None)
-        inference = pcfg.get("inference", {}) if pcfg else {}
-        use_attr = bool(pcfg and inference.get("use_attribute_prompt", True))
-        position = inference.get("attribute_prompt_position", "prefix") if pcfg else "prefix"
 
         result = compose_subject_prompt(
             prompt_text,
-            placeholder=entry["placeholder"],
-            attribute_prompt=entry["attribute_prompt"] if use_attr else "",
+            placeholder=placeholder,
+            attribute_prompt=attribute_prompt,
             position=position,
         )
         return result.text, result.placeholder, result.attribute_prompt
@@ -164,7 +181,7 @@ class SDXLPipeline:
                 negative = prompt_entry.get("negative_prompt", "") or DEFAULT_NEGATIVE_PROMPT
                 subject_id = prompt_entry.get("subject_id")
 
-                composed, used_placeholder, used_attr = self._compose_subject_prompt(
+                composed, used_placeholder, used_attr = self.compose_subject_text(
                     prompt_text, subject_id
                 )
 
